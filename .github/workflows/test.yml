@@ -40,6 +40,29 @@ jobs:
       - name: Installer, slop-check and real hooks
         run: test/run.sh --gates
 
+  own-rules:
+    name: self-check (the harness's own rules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: ShellCheck every shell script (preinstalled on the runner)
+        run: shellcheck --version | sed -n 2p && shellcheck -S warning install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/scripts/*.sh
+      - name: Oxlint the Node scripts with the limits the standards set (complexity 10, depth 3, 60-line functions)
+        run: |
+          cd test/fixture && pnpm install --silent && cd ../..
+          test/fixture/node_modules/.bin/oxlint --deny-warnings core/.claude/ai-harness/scripts/
+
   actions-security:
     name: zizmor (workflow security)
     runs-on: ubuntu-latest

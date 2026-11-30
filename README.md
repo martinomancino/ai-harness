@@ -1,5 +1,8 @@
 # ai-harness
 
+[![test](https://github.com/martinomancino/ai-harness/actions/workflows/test.yml/badge.svg)](https://github.com/martinomancino/ai-harness/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A Claude Code setup that keeps AI-written code simple and correct by **checking** it, not by asking nicely.
 
 Coding agents are fast and fluent. They also over-build: interfaces with one implementation, wrappers
@@ -121,13 +124,17 @@ core/.claude/                   mirrors ~/.claude
 packs/supabase/.claude/         migration rules and db-check (Squawk + Supabase advisors)
 packs/react/.claude/            path-scoped rules for React UIs
 test/                           self-test: installer and real hooks on a fixture project
+.oxlintrc.json                  the harness's own lint limits, checked in CI
 ```
 
 ## Status and limits
 
 The installer, settings merge, slop-check and hooks have an automated test suite: `test/run.sh --gates`
 runs the real hooks against a fixture project with its own tools, and CI runs it on Linux and on
-macOS's bash 3.2. The tool detection covers JS/TS (tsc, Oxlint, ESLint, Biome, Prettier, Vitest, Jest)
+macOS's bash 3.2. The harness also holds itself to its own rules: CI runs ShellCheck on every script
+and Oxlint with the standards' limits (complexity 10, nesting depth 3, 60-line functions) on its
+Node scripts. A [two-minute smoke test](docs/customizing.md#smoke-test-in-claude-code) checks the
+hooks in a live Claude Code session. The tool detection covers JS/TS (tsc, Oxlint, ESLint, Biome, Prettier, Vitest, Jest)
 and ruff for Python; other stacks get slop-check, the standards and the reviewer. Edits Claude makes
 through shell commands (`sed`, scripts) aren't tracked by the gate. Bash deny rules are speed bumps;
 the sandbox is the real boundary. More in [How it works](docs/how-it-works.md#limits).
