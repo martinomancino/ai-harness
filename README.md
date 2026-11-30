@@ -14,7 +14,8 @@ is allowed to say "done". It adds a fresh-context reviewer for what tools can't 
 why every rule exists, so the setup improves on evidence rather than vibes.
 
 It's installed **once per machine, into `~/.claude`**, and works in every repo you open. Nothing is
-added to your projects: the checks use each project's own TypeScript, linter and test runner.
+added to your projects: the checks use each project's own tools, through a small adapter per stack.
+Node/TypeScript and Python are included; another stack is [one file](docs/adapters.md#adding-a-stack).
 
 ```mermaid
 flowchart LR
@@ -38,6 +39,10 @@ flowchart LR
   must pass slop-check, the project's typecheck, its linter and the related tests. Only Claude's edits
   are checked: your own work in progress and existing errors elsewhere never block it.
   [How it works](docs/how-it-works.md)
+- **A stack-neutral core with adapters.** The hooks know no language; each stack is an adapter that
+  says which files it owns and which of the project's tools to run on them. Node/TypeScript (tsc,
+  Oxlint/ESLint/Biome, Prettier, Vitest/Jest) and Python (ruff) are included, with a documented
+  interface for adding more. [Adapters](docs/adapters.md)
 - **slop-check**, a dependency-free scanner for AI habits linters miss. It blocks disabled tests,
   unexplained suppressions, double casts and committed credentials, and flags single-use abstractions,
   barrel files, defensive noise and untested changes. [All checks](docs/checks.md)
@@ -72,8 +77,7 @@ flowchart LR
 | jq | the hooks read Claude Code's JSON input | `brew install jq` | `apt install jq` |
 | perl | the installer | ships with macOS | ships with Debian/Ubuntu |
 
-Nothing is needed in your projects: the gate uses whatever each one already has (tsc, Oxlint, ESLint
-or Biome, Prettier, Vitest or Jest, ruff).
+Nothing is needed in your projects: the adapters use whatever each one already has.
 
 **Optional**, each switching on one feature:
 
@@ -100,9 +104,9 @@ Restart Claude Code. That's all: open any project and the harness is there. Your
 To update, `git pull` and run `./install.sh` again with the same packs. Leaving a pack out removes it.
 `./install.sh --uninstall` takes out exactly what it added and keeps your captured lessons.
 
-The gate is as strong as the project's tools. In a TypeScript repo with tsc, Oxlint or ESLint and
-Vitest or Jest, every edit Claude makes is typechecked, linted and tested. In a repo without them,
-Claude is held to slop-check, the standards and the reviewer. [What runs where](docs/how-it-works.md#the-gate)
+The gate is as strong as the project's tools. In a TypeScript repo with tsc, a linter and tests, every
+edit Claude makes is typechecked, linted and tested. In a stack without an adapter, or a repo without
+tools, Claude is held to slop-check, the standards and the reviewer. [What runs where](docs/how-it-works.md#the-gate)
 
 ## Daily use
 
@@ -126,6 +130,7 @@ Claude is held to slop-check, the standards and the reviewer. [What runs where](
 - [Philosophy](docs/philosophy.md): the principles and the reasoning behind them
 - [Workflows](docs/workflows.md): how to use it day to day
 - [How it works](docs/how-it-works.md): what's installed where, the hooks and gate, the loop, the security model
+- [Adapters](docs/adapters.md): how the gate supports a stack, and how to add one
 - [Checks](docs/checks.md): every check, its threshold, and why it exists
 - [How it learns](docs/learning.md): from corrections and reviews to checks
 - [Skills](docs/skills.md): what's included, what isn't, and how they're kept up to date
@@ -143,9 +148,10 @@ core/.claude/                   mirrors ~/.claude
   agents/                         deep-reviewer (critic), executor
   skills/                         deep-review, build-review, harness-tune
   settings.json                   permissions, sandbox and hooks, merged into yours
-  ai-harness/hooks/               post-edit, stop-verify, lesson capture
+  ai-harness/hooks/               post-edit, stop-verify, lesson capture (stack-neutral)
+  ai-harness/adapters/            node, python: which tools to run per stack, plus their settings
   ai-harness/scripts/             slop-check, mutation testing, rule probe, lessons
-packs/supabase/.claude/         migration rules and db-check (Squawk + Supabase advisors)
+packs/supabase/.claude/         migration rules and an adapter for migrations (Squawk + Supabase advisors)
 packs/react/.claude/            path-scoped rules for React UIs
 test/                           self-test: installer and real hooks on a fixture project
 .oxlintrc.json                  the harness's own lint limits, checked in CI
@@ -158,8 +164,9 @@ runs the real hooks against a fixture project with its own tools, and CI runs it
 macOS's bash 3.2. The harness also holds itself to its own rules: CI runs ShellCheck on every script
 and Oxlint with the standards' limits (complexity 10, nesting depth 3, 60-line functions) on its
 Node scripts. A [two-minute smoke test](docs/customizing.md#smoke-test-in-claude-code) checks the
-hooks in a live Claude Code session. The tool detection covers JS/TS (tsc, Oxlint, ESLint, Biome, Prettier, Vitest, Jest)
-and ruff for Python; other stacks get slop-check, the standards and the reviewer. Edits Claude makes
+hooks in a live Claude Code session. The included adapters cover Node/TypeScript fully and Python
+for linting; other stacks get slop-check, the standards and the reviewer until they have an adapter.
+Edits Claude makes
 through shell commands (`sed`, scripts) aren't tracked by the gate. Bash deny rules are speed bumps;
 the sandbox is the real boundary. More in [How it works](docs/how-it-works.md#limits).
 

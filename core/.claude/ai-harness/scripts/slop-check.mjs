@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // slop-check: cheap, deterministic heuristics on the *diff* for things linters miss —
 // disabled tests, unexplained suppressions, needless indirection, defensive noise, untested changes.
+// Secrets, env files, gate configs and the diff's shape are checked in any language; line rules
+// are universal plus per language (languages.mjs says which files belong to which).
 //
 //   node ~/.claude/ai-harness/scripts/slop-check.mjs [--base <ref>] [--quiet] [--report] [paths...]
 //
@@ -14,30 +16,42 @@
 // No dependencies. Thresholds are at the top; change them deliberately.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { languageOf } from "./languages.mjs";
 
 const LIMITS = { addedLines: 400, changedFiles: 15, tinyFile: 15, casts: 3, defensive: 8, catches: 3 };
-const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /^(dist\/|coverage\/|supabase\/migrations\/)|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json)$/;
 // Files that decide what counts as passing. Changing one needs a human to look.
 const GATE_CONFIGS = /(^|\/)(eslint\.config\.\w+|\.eslintrc(\.\w+)?|\.oxlintrc\.json|oxlint\.config\.\w+|biome\.jsonc?|\.prettierrc(\.\w+)?|prettier\.config\.\w+|tsconfig[\w.]*\.json|(vitest|jest|vite)\.config\.\w+|knip\.jsonc?|\.dependency-cruiser\.c?js|\.squawk\.toml|stryker\.config\.\w+|lefthook\.ya?ml|\.husky\/.*|pnpm-workspace\.yaml|\.npmrc|ruff\.toml|\.github\/workflows\/.*|\.github\/dependabot\.yml|\.claude\/settings(\.local)?\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
 
-// Line rules run on every added line. scope: "src" (non-test), "test", or "any".
-const LINE_RULES = [
-  { level: "error", scope: "test", re: /\b(it|test|describe)\.only\s*\(/, msg: "focused test (.only) — remove it" },
-  { level: "error", scope: "test", re: /\b(it|test|describe)\.(skip|todo)\s*\(|\bx(it|describe)\s*\(/, msg: "test disabled (.skip/.todo) — fix the code or the test instead" },
-  { level: "error", scope: "any", re: /(eslint|oxlint)-disable(?!.*\s--\s+\S)/, msg: "lint suppression without `-- reason`" },
-  { level: "error", scope: "any", re: /\/\*\s*(eslint|oxlint)-disable\s*\*\//, msg: "blanket lint suppression for the whole file" },
-  { level: "error", scope: "src", re: /\bas\s+unknown\s+as\b/, msg: "double cast (as unknown as) — fix the types" },
+// Line rules run on every added line of a source file. scope: "src" (non-test), "test", or "any".
+// UNIVERSAL_RULES apply to every language; RULES[language] add that language's own habits.
+const UNIVERSAL_RULES = [
   { level: "warn", scope: "any", re: /\b(TODO|FIXME|HACK|XXX)\b(?!.*(https?:\/\/|#\d+))/, msg: "TODO without an issue link" },
-  { level: "warn", scope: "any", re: /^\s*\/\/\s*(const|let|var|if|for|while|return|await|import|export|function|class)\b|^\s*\/\/.*[;{]\s*$/, msg: "looks like commented-out code" },
-  { level: "warn", scope: "src", re: /^\s*(export\s+)?(default\s+)?(abstract\s+)?class\s+\w+/, msg: "new class — functions + plain data unless this owns state with a lifecycle" },
-  { level: "warn", scope: "src", re: /\b(class|interface|type|function|const)\s+(Abstract\w*|Base[A-Z]\w*|\w+(Manager|Factory|Helpers?|Utils?|Wrapper|Impl|Strategy|Builder|Adapter|Orchestrator|Coordinator))\b/, msg: "pattern-name abstraction — is there more than one implementation today?" },
-  { level: "warn", scope: "src", re: /\binterface\s+I[A-Z]\w*/, msg: "I-prefixed interface — usually a one-implementation abstraction" },
-  { level: "warn", scope: "test", re: /\b(vi|jest)\.mock\(\s*["'`](\.{1,2}\/|@\/|src\/)/, msg: "mocks our own module — test through the real code, mock only process boundaries" },
-  { level: "warn", scope: "test", re: /\b(it|test)\.fails\s*\(/, msg: "expected-failure test (.fails) — fine while tests come first; turn it into a plain test once the code exists" },
-  { level: "warn", scope: "test", re: /toMatch(Inline)?Snapshot\(/, msg: "snapshot assertion — assert the behaviour that matters instead" },
+  { level: "warn", scope: "src", re: /\b(class|interface|type|function|const|def|struct|trait|fn)\s+(Abstract\w*|Base[A-Z]\w*|\w+(Manager|Factory|Helpers?|Utils?|Wrapper|Impl|Strategy|Builder|Adapter|Orchestrator|Coordinator))\b/, msg: "pattern-name abstraction — is there more than one implementation today?" },
 ];
+
+const RULES = {
+  javascript: [
+    { level: "error", scope: "test", re: /\b(it|test|describe)\.only\s*\(/, msg: "focused test (.only) — remove it" },
+    { level: "error", scope: "test", re: /\b(it|test|describe)\.(skip|todo)\s*\(|\bx(it|describe)\s*\(/, msg: "test disabled (.skip/.todo) — fix the code or the test instead" },
+    { level: "error", scope: "any", re: /(eslint|oxlint)-disable(?!.*\s--\s+\S)/, msg: "lint suppression without `-- reason`" },
+    { level: "error", scope: "any", re: /\/\*\s*(eslint|oxlint)-disable\s*\*\//, msg: "blanket lint suppression for the whole file" },
+    { level: "error", scope: "src", re: /\bas\s+unknown\s+as\b/, msg: "double cast (as unknown as) — fix the types" },
+    { level: "warn", scope: "any", re: /^\s*\/\/\s*(const|let|var|if|for|while|return|await|import|export|function|class)\b|^\s*\/\/.*[;{]\s*$/, msg: "looks like commented-out code" },
+    { level: "warn", scope: "src", re: /^\s*(export\s+)?(default\s+)?(abstract\s+)?class\s+\w+/, msg: "new class — functions + plain data unless this owns state with a lifecycle" },
+    { level: "warn", scope: "src", re: /\binterface\s+I[A-Z]\w*/, msg: "I-prefixed interface — usually a one-implementation abstraction" },
+    { level: "warn", scope: "test", re: /\b(vi|jest)\.mock\(\s*["'`](\.{1,2}\/|@\/|src\/)/, msg: "mocks our own module — test through the real code, mock only process boundaries" },
+    { level: "warn", scope: "test", re: /\b(it|test)\.fails\s*\(/, msg: "expected-failure test (.fails) — fine while tests come first; turn it into a plain test once the code exists" },
+    { level: "warn", scope: "test", re: /toMatch(Inline)?Snapshot\(/, msg: "snapshot assertion — assert the behaviour that matters instead" },
+  ],
+  python: [
+    { level: "error", scope: "test", re: /@pytest\.mark\.skip\b(?!if)|\bpytest\.skip\(/, msg: "test disabled (pytest skip) — fix the code or the test instead" },
+    { level: "error", scope: "any", re: /#\s*noqa(?!:\s*[A-Z]+\d)/, msg: "blanket `# noqa` — name the rule (`# noqa: E501`) and say why" },
+    { level: "error", scope: "any", re: /#\s*type:\s*ignore(?!\[)/, msg: "blanket `# type: ignore` — name the error code and fix the type if you can" },
+    { level: "warn", scope: "any", re: /^\s*#\s*(def|class|import|from|return|if|for|while|print)\b/, msg: "looks like commented-out code" },
+    { level: "warn", scope: "test", re: /\bpytest\.mark\.xfail\b/, msg: "expected-failure test (xfail) — fine while tests come first; remove it once the code exists" },
+  ],
+};
 
 // Secrets: checked on every changed file (code, config, docs, SQL), not just source.
 // The value is never printed. A line containing "slop-check: allow-secret" is downgraded to a
@@ -165,18 +179,18 @@ function readHunkLine(raw, state, entry) {
 const isAdded = (raw) => raw.startsWith("+") && !raw.startsWith("+++ ");
 const isRemoved = (raw) => raw.startsWith("-") && !raw.startsWith("--- ");
 
+// "test" or "src" for a source file in a known language; null for anything else.
 function scopeOf(path) {
-  return TEST.test(path) ? "test" : "src";
+  const lang = languageOf(path);
+  if (!lang) return null;
+  return lang.test.test(path) ? "test" : "src";
 }
 
 function checkLines(path, f, out) {
   const scope = scopeOf(path);
+  const rules = [...UNIVERSAL_RULES, ...(RULES[languageOf(path).name] ?? [])].filter((r) => r.scope === "any" || r.scope === scope);
   for (const { line, text } of f.added) {
-    for (const rule of LINE_RULES) {
-      if ((rule.scope === "any" || rule.scope === scope) && rule.re.test(text)) {
-        out.push({ level: rule.level, where: `${path}:${line}`, msg: rule.msg });
-      }
-    }
+    for (const rule of rules) if (rule.re.test(text)) out.push({ level: rule.level, where: `${path}:${line}`, msg: rule.msg });
   }
 }
 
@@ -185,16 +199,21 @@ function count(lines, re) {
 }
 
 // Counts in the added lines of one source file; each is a smell only above its limit.
-const DENSITY_RULES = [
-  { re: /\bas\s+(?!const\b)[A-Z]\w*/g, limit: LIMITS.casts, msg: (n) => `${n} type assertions added — the types are probably wrong upstream` },
-  { re: /\?\.|\?\?\s*(\[\]|\{\}|""|''|0|null|undefined)|\|\|\s*(\[\]|\{\})/g, limit: LIMITS.defensive, msg: (n) => `${n} defensive ?./??/|| fallbacks added — make the types say what can be missing` },
-  { re: /\bcatch\s*(\(|\{)/g, limit: LIMITS.catches, msg: (n) => `${n} try/catch blocks added — catch only where you can handle or translate` },
-];
+const DENSITY_RULES = {
+  javascript: [
+    { re: /\bas\s+(?!const\b)[A-Z]\w*/g, limit: LIMITS.casts, msg: (n) => `${n} type assertions added — the types are probably wrong upstream` },
+    { re: /\?\.|\?\?\s*(\[\]|\{\}|""|''|0|null|undefined)|\|\|\s*(\[\]|\{\})/g, limit: LIMITS.defensive, msg: (n) => `${n} defensive ?./??/|| fallbacks added — make the types say what can be missing` },
+    { re: /\bcatch\s*(\(|\{)/g, limit: LIMITS.catches, msg: (n) => `${n} try/catch blocks added — catch only where you can handle or translate` },
+  ],
+  python: [
+    { re: /^\s*except\b/g, limit: LIMITS.catches, msg: (n) => `${n} try/except blocks added — catch only where you can handle or translate` },
+  ],
+};
 const BARREL_LINE = /^\s*export\s+(\*|\{|type\s+\{)[^;]*from\s/;
 
 function checkFile(path, f, out) {
   const code = f.added.filter(({ text }) => text.trim() !== "");
-  const source = scopeOf(path) === "src" && SOURCE.test(path);
+  const source = scopeOf(path) === "src";
   if (source && !GATE_CONFIGS.test(path)) checkDensity(path, code, out);
   if (source && f.status === "A") checkNewFile(path, code, out);
   if (f.status === "D" && scopeOf(path) === "test") out.push({ level: "warn", where: path, msg: "test file deleted — confirm the behaviour it covered is gone or covered elsewhere" });
@@ -202,7 +221,7 @@ function checkFile(path, f, out) {
 }
 
 function checkDensity(path, code, out) {
-  for (const rule of DENSITY_RULES) {
+  for (const rule of DENSITY_RULES[languageOf(path).name] ?? []) {
     const n = count(code, rule.re);
     if (n > rule.limit) out.push({ level: "warn", where: path, msg: rule.msg(n) });
   }
@@ -242,7 +261,7 @@ function checkDependencies(baseSha, out) {
 }
 
 function checkDiffShape(files, out) {
-  const relevant = [...files].filter(([p]) => SOURCE.test(p) && !GATE_CONFIGS.test(p));
+  const relevant = [...files].filter(([p]) => scopeOf(p) && !GATE_CONFIGS.test(p));
   const srcAdded = relevant.filter(([p]) => scopeOf(p) === "src").reduce((n, [, f]) => n + f.added.length, 0);
   if (srcAdded > LIMITS.addedLines) out.push({ level: "warn", where: "diff", msg: `${srcAdded} non-test lines added — split into smaller changes?` });
   if (relevant.length > LIMITS.changedFiles) out.push({ level: "warn", where: "diff", msg: `${relevant.length} source files touched — is this one change?` });
@@ -258,7 +277,7 @@ function analyse(args, base) {
   for (const [path, f] of all) checkSecrets(path, f, findings);
   const files = new Map([...all].filter(([p]) => !IGNORE.test(p)));
   for (const [path, f] of files) {
-    if (SOURCE.test(path) && !path.endsWith("slop-check.mjs")) checkLines(path, f, findings);
+    if (scopeOf(path) && !/(^|\/)(slop-check|languages)\.mjs$/.test(path)) checkLines(path, f, findings);
     checkFile(path, f, findings);
   }
   if (!args.paths.length || args.paths.includes("package.json")) checkDependencies(base?.sha, findings);

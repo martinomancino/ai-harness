@@ -10,7 +10,7 @@ Everything installs into `~/.claude` (or `$CLAUDE_CONFIG_DIR`). Nothing is writt
 | `~/.claude/rules/supabase.md`, `react.md` | Pack rules | Only when Claude touches matching files (`*.sql`, `*.tsx`, ...) |
 | `~/.claude/skills/`, `~/.claude/agents/` | The harness's skills and agents, and the vetted third-party skills | On demand |
 | `~/.claude/settings.json` | Permissions, sandbox and hooks, **merged** into yours | Every session |
-| `~/.claude/ai-harness/` | Hooks, scripts, captured lessons, per-session state, install records | Run by the hooks |
+| `~/.claude/ai-harness/` | Hooks, [adapters](adapters.md), scripts, captured lessons, per-session state, install records | Run by the hooks |
 
 A project's own `CLAUDE.md`, if it has one, still loads and wins over the standards for that repo.
 The harness log lives in the source repo and isn't installed; `/harness-tune` reads it from there
@@ -33,10 +33,10 @@ sequenceDiagram
     participant PE as post-edit hook
     participant SV as stop-verify hook
     C->>PE: Edit / Write a file
-    PE->>PE: note the file, run the project's formatter and linter fixes
+    PE->>PE: note the file, then its adapter runs the project's formatter and linter fixes
     PE-->>C: remaining lint errors (exit 2)
     C->>SV: tries to end the turn
-    SV->>SV: on the files Claude edited: slop-check · typecheck · lint · related tests · db-check
+    SV->>SV: on the files Claude edited: slop-check, then each adapter's checks
     alt something fails
         SV-->>C: failures (exit 2): keep working
     else all pass
@@ -74,19 +74,23 @@ The hooks are written for bash 3.2 (macOS's default shell), avoid GNU-only flags
 
 ## The gate
 
-The harness has no tools of its own besides slop-check. It uses a project's tool when the project
-**declares it** (listed in a `package.json` from the file's folder up to the repo root) and it's
-**installed** (`node_modules/.bin`), and it runs the tool from the folder that declares it, with the
-project's own config. In a monorepo each package's files are checked with that package's tools.
+The hooks themselves know no language. They run slop-check, which is dependency-free and works on
+any repo, and hand each edited file to the [adapter](adapters.md) for its stack. Each adapter uses
+the project's own tools with the project's own config:
 
-| Check | Runs when | Scope |
+| Check | From | Scope |
 | --- | --- | --- |
-| slop-check | always, in git repos | the edited files' added lines, against the main branch |
-| typecheck | an edited `.ts/.tsx` has a `tsconfig.json` above it and `tsc` is installed | whole program, but **only errors in edited files count** |
-| lint | the project declares Oxlint (type-aware if `oxlint-tsgolint` is installed), else ESLint, else Biome | edited files |
-| tests | the project declares Vitest or Jest; run [like its own test script](#tests-run-the-projects-way) | tests that import the edited files |
-| Python lint | `ruff` is configured (`ruff.toml`, `.ruff.toml` or `[tool.ruff]`) and installed | edited `.py` files |
-| migrations | the Supabase pack is installed and a file under `supabase/migrations/` was edited | edited migrations |
+| slop-check | the core, in every git repo | the edited files' added lines, against the main branch |
+| typecheck | Node adapter: the project's `tsc` and nearest `tsconfig.json` | whole program, but **only errors in edited files count** |
+| lint | Node adapter: Oxlint (type-aware with `oxlint-tsgolint`), else ESLint, else Biome. Python adapter: ruff, when configured | edited files |
+| tests | Node adapter: Vitest or Jest, run [like the project's own test script](#tests-run-the-projects-way) | tests that import the edited files |
+| migrations | Supabase pack's adapter: Squawk and Supabase's advisors | edited migrations |
+
+The Node adapter uses a tool only when the project **declares** it (in a `package.json` from the
+file's folder up to the repo root) and it's **installed** (`node_modules/.bin`). It runs the tool
+from the folder that declares it, so in a monorepo each package is checked with its own tools. A
+stack without an adapter gets slop-check, the standards and the reviewer;
+[adding an adapter](adapters.md#adding-a-stack) is one file.
 
 Two choices make it safe to run in every repo:
 
@@ -185,34 +189,37 @@ files, which is exactly what a build-then-critique loop is.
 
 ## Permissions and the security model
 
-The harness's rules are merged into your user settings, so they apply in every project:
+The harness's rules are merged into your user settings, so they apply in every project. The core's
+rules are stack-neutral; each adapter adds the rules for its stack.
 
-- **allow:** the harness's own scripts (slop-check, mutation testing, rule probe, lessons), `pnpm
-  typecheck/lint/test`, `pnpm exec vitest/tsc/oxlint/prettier/stryker`, `gh pr view/diff`,
-  `gh issue view`
-- **ask:** editing any lint, type, test or formatter config (Oxlint, ESLint, Biome, Prettier,
-  tsconfig, Vitest/Jest, Knip, dependency-cruiser, Stryker, ruff, Husky, `package.json`,
-  `pnpm-workspace.yaml`, `.npmrc`, Dependabot, CI workflows) and the installed harness itself; every
-  package install or one-off package run (`pnpm add/i/install/update/dlx`, `npx`, `npm`, `yarn`, `bun`);
-  `git push` in any form and `git remote`; `supabase db push/reset`, SQL against a linked remote
-  database, `railway up`; every Codex run
-- **deny:** reading `.env` files (except `.env.example`), force push, `git reset --hard`, `git clean`,
-  skipping a project's git hooks (`--no-verify`, `-n`, `LEFTHOOK=0`)
+- **Core.** Allow: the harness's own scripts and read-only `gh` commands. Ask: `git push` in any form,
+  `git remote`, editing CI workflows, Dependabot or git-hook configs, editing the installed harness,
+  every Codex run. Deny: reading `.env` files (except `.env.example`), force push, `git reset --hard`,
+  `git clean`, skipping a project's git hooks (`--no-verify`, `-n`, `LEFTHOOK=0`).
+- **Node adapter.** Ask: every install or one-off package run (`pnpm add/i/install/update/dlx`, `npx`,
+  `npm`, `yarn`, `bun`) and edits to `package.json`, tsconfig and lint, test and formatter configs.
+  Allow: `pnpm typecheck/lint/test` and `pnpm exec` of the usual tools. Egress: the npm registry.
+- **Python adapter.** Ask: `pip`, `uv add`/`uv pip`, `uvx`, `poetry add`, `pipx`, and edits to
+  `pyproject.toml` and `ruff.toml`. Egress: PyPI.
+- **Supabase pack.** Ask: `supabase db push/reset`, SQL against a linked remote database,
+  `migration repair`, edits to `.squawk.toml`.
 
 Deny rules match the command text, so `/bin/rm` or `bash -c '...'` gets past them; Claude Code's own
 docs say they aren't a security boundary. The real boundary is the **sandbox**, which the harness
 enables: OS-level filesystem and network isolation for every Bash command and the processes it
-starts. Network egress is limited to the npm registry, so a sandboxed command can't push code or send
-data anywhere else, and reads of `~/.ssh`, `~/.aws`, `~/.config/gh` and `~/.supabase` are blocked.
+starts. Network egress is limited to the installed adapters' package registries (npm and PyPI), so a
+sandboxed command can't push code or send data anywhere else, and reads of `~/.ssh`, `~/.aws` and
+`~/.config/gh` (and `~/.supabase` with that pack) are blocked.
 Content-scoped ask rules still prompt for sandboxed commands, so auto-approval doesn't bypass them.
 Supabase, Docker and `codex exec` run outside the sandbox because they need Docker or their own network.
 
-Because the sandbox is on in every project, a non-npm project (pip, cargo, go) will see its
-package downloads blocked inside the sandbox; Claude asks to run those outside it, or you add the
-registry to `sandbox.network.allowedDomains` in your settings.
+Because the sandbox is on in every project, a stack without an adapter (cargo, go) will see its
+package downloads blocked inside the sandbox; Claude asks to run those outside it. An adapter's
+settings fragment is the place to allow its registry.
 
-The installer also sets pnpm's **global** `minimumReleaseAge` to 7 days (if you haven't set one), so
-pnpm refuses any package version published in the last week, in every project. `--uninstall` removes it.
+For Node, the installer also sets pnpm's **global** `minimumReleaseAge` to 7 days (if you haven't set
+one), so pnpm refuses any package version published in the last week, in every project.
+`--uninstall` removes it.
 
 ## Limits
 
@@ -220,10 +227,12 @@ pnpm refuses any package version published in the last week, in every project. `
   gate doesn't check them. The reviewer and your own CI still do.
 - The gate is only as strong as each project's tools. A repo with no typecheck, linter or tests gets
   slop-check, the standards and the reviewer, nothing more.
-- Typecheck covers projects with a `tsconfig.json` that includes the edited file. Solution-style
+- Node adapter: typecheck covers projects with a `tsconfig.json` that includes the edited file. Solution-style
   tsconfigs (`references` with `files: []`) typecheck nothing with `-p`; give the package its own
   tsconfig or rely on the project's CI.
-- Mutation testing runs at the repo root, not per package in a monorepo.
+- Mutation testing is Stryker, so JavaScript and TypeScript only, and runs at the repo root, not per
+  package in a monorepo.
+- The Python adapter is lint-only (ruff): no type checker or related tests yet.
 - The harness checks Claude's work, not everyone's. Commits made outside Claude, by you or anyone
   else, are only checked by whatever git hooks and CI the project has itself.
 - Claude Code on the web and other cloud sessions have no `~/.claude`, so the harness isn't there.

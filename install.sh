@@ -8,8 +8,8 @@
 # Needs git, Node 18+, jq and perl; it checks for them first and says how to install what's missing.
 #
 # What it does:
-#   - skills, agents and rules go into ~/.claude/{skills,agents,rules}; hooks and scripts into
-#     ~/.claude/ai-harness/. Your own skills, agents and rules are never touched.
+#   - skills, agents and rules go into ~/.claude/{skills,agents,rules}; hooks, adapters and scripts
+#     into ~/.claude/ai-harness/. Your own skills, agents and rules are never touched.
 #   - its permissions, sandbox settings and hooks are merged into ~/.claude/settings.json. What it
 #     added is recorded, so updates and --uninstall remove exactly that and keep your own settings.
 #     The first run backs the file up to settings.json.before-ai-harness.
@@ -169,7 +169,25 @@ for unit in core ${packs[@]+$(printf 'packs/%s ' "${packs[@]}")}; do
     [ -d "$d" ] && cp -R "$d/." "$stage/"
   done
 done
-mv "$stage/settings.json" "$stage.settings.json"
+# Settings: the core's, plus one fragment per adapter (ai-harness/adapters/<name>.settings.json),
+# combined into one: lists are joined without duplicates, objects merged. The fragments themselves
+# aren't installed.
+node - "$stage.settings.json" "$stage/settings.json" "$stage"/ai-harness/adapters/*.settings.json <<'EOF'
+const fs = require("fs");
+const [out, ...files] = process.argv.slice(2);
+const merge = (a, b) => {
+  if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b.filter((x) => !a.includes(x))];
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const m = { ...a };
+    for (const [k, v] of Object.entries(b)) m[k] = k in a ? merge(a[k], v) : v;
+    return m;
+  }
+  return a ?? b;
+};
+const combined = files.filter((f) => fs.existsSync(f)).map((f) => JSON.parse(fs.readFileSync(f, "utf8"))).reduce(merge, {});
+fs.writeFileSync(out, JSON.stringify(combined, null, 2) + "\n");
+EOF
+rm -f "$stage/settings.json" "$stage"/ai-harness/adapters/*.settings.json
 { find "$stage" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.mjs' \); echo "$stage.settings.json"; } |
   while IFS= read -r f; do HARNESS_PATH="$tools" perl -pi -e 's/\@HARNESS\@/$ENV{HARNESS_PATH}/g' "$f"; done
 

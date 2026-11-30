@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "ask": [
+      "Edit(ruff.toml)",
+      "Edit(pyproject.toml)",
+      "Bash(pip *)",
+      "Bash(pip3 *)",
+      "Bash(python -m pip *)",
+      "Bash(uv add *)",
+      "Bash(uv pip *)",
+      "Bash(uvx *)",
+      "Bash(poetry add *)",
+      "Bash(pipx *)"
+    ]
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": [
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
+    }
+  }
+}

@@ -160,3 +160,10 @@ Format:
   - Expected: no gate failures caused by test setup rather than code; integration tests stay out of the gate wherever the project's fast script excludes them.
   - Observed:
   - Status: active
+
+## H-18: The gate only understood JavaScript and TypeScript
+- Seen: 2026-11-30, Martino. Evidence: asked for a harness that isn't stack-focused; tool detection, install guards, sandbox egress and most slop-check rules assumed a Node project.
+- Attempt 2026-11-30: stack-neutral hooks plus adapters (node, python; supabase in its pack), each with a settings fragment the installer merges; slop-check rules split into universal and per-language via languages.mjs. Documented interface with a worked Go example.
+  - Expected: adding a stack touches only an adapter, its settings fragment and languages.mjs, never the hooks; Node behaviour unchanged (same self-tests pass).
+  - Observed:
+  - Status: active

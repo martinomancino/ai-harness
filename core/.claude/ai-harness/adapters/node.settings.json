@@ -1,0 +1,48 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pnpm typecheck *)",
+      "Bash(pnpm lint *)",
+      "Bash(pnpm test *)",
+      "Bash(pnpm exec vitest *)",
+      "Bash(pnpm exec tsc *)",
+      "Bash(pnpm exec oxlint *)",
+      "Bash(pnpm exec prettier *)",
+      "Bash(pnpm exec stryker *)"
+    ],
+    "ask": [
+      "Edit(.oxlintrc.json)",
+      "Edit(tsconfig*.json)",
+      "Edit(vitest.config.*)",
+      "Edit(package.json)",
+      "Edit(pnpm-workspace.yaml)",
+      "Edit(.npmrc)",
+      "Bash(pnpm add *)",
+      "Bash(pnpm i *)",
+      "Bash(pnpm install *)",
+      "Bash(pnpm update *)",
+      "Bash(pnpm up *)",
+      "Bash(pnpm dlx *)",
+      "Bash(pnpx *)",
+      "Bash(npx *)",
+      "Bash(npm *)",
+      "Bash(yarn *)",
+      "Bash(bun *)",
+      "Bash(bunx *)",
+      "Edit(eslint.config.*)",
+      "Edit(biome.json)",
+      "Edit(biome.jsonc)",
+      "Edit(knip.json)",
+      "Edit(.dependency-cruiser.cjs)",
+      "Edit(stryker.config.*)",
+      "Edit(jest.config.*)"
+    ]
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": [
+        "registry.npmjs.org"
+      ]
+    }
+  }
+}

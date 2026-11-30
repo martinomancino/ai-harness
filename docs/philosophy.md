@@ -82,9 +82,10 @@ than copying them in. Updating means reading the diff of instructions your agent
 The harness is installed once, into `~/.claude`, and works in every repo you open: no files to add,
 no configs to keep in sync, nothing in `git status`. It checks Claude's work with the tools each
 project already has (its tsc, its linter and config, its test runner) rather than imposing its own, so
-it never argues with a project's choices and never needs setting up. What varies lives in thin
-layers: the project's own `CLAUDE.md` if it has one, and stack packs whose rules load only when
-matching files are touched.
+it never argues with a project's choices and never needs setting up. Nothing in the core knows a
+language: each stack is a small [adapter](adapters.md), so supporting another one is a file, not a
+fork. What varies lives in thin layers: the project's own `CLAUDE.md` if it has one, the adapters, and
+stack packs whose rules load only when matching files are touched.
 
 The trade-off is deliberate. The harness raises the bar for Claude's work; it doesn't replace a
 project's CI, branch protection or git hooks, which are what hold everyone else to a bar.

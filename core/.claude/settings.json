@@ -6,14 +6,6 @@
       "Bash(node @HARNESS@/scripts/slop-check.mjs)",
       "Bash(bash @HARNESS@/scripts/mutate.sh *)",
       "Bash(bash @HARNESS@/scripts/mutate.sh)",
-      "Bash(pnpm typecheck *)",
-      "Bash(pnpm lint *)",
-      "Bash(pnpm test *)",
-      "Bash(pnpm exec vitest *)",
-      "Bash(pnpm exec tsc *)",
-      "Bash(pnpm exec oxlint *)",
-      "Bash(pnpm exec prettier *)",
-      "Bash(pnpm exec stryker *)",
       "Bash(gh pr view *)",
       "Bash(gh pr diff *)",
       "Bash(gh issue view *)",
@@ -22,47 +14,15 @@
       "Bash(node @HARNESS@/scripts/probe.mjs *)"
     ],
     "ask": [
-      "Edit(.oxlintrc.json)",
-      "Edit(tsconfig*.json)",
-      "Edit(vitest.config.*)",
-      "Edit(package.json)",
       "Edit(.github/workflows/**)",
-      "Bash(supabase db push *)",
-      "Bash(supabase db reset *)",
-      "Bash(supabase db query --linked *)",
-      "Bash(supabase db pull --linked *)",
-      "Bash(supabase migration repair *)",
-      "Bash(railway up *)",
       "Bash(git push *)",
-      "Edit(.squawk.toml)",
-      "Edit(pnpm-workspace.yaml)",
       "Edit(.github/dependabot.yml)",
       "Edit(lefthook.yml)",
-      "Edit(.npmrc)",
-      "Bash(pnpm add *)",
-      "Bash(pnpm i *)",
-      "Bash(pnpm install *)",
-      "Bash(pnpm update *)",
-      "Bash(pnpm up *)",
-      "Bash(pnpm dlx *)",
-      "Bash(pnpx *)",
-      "Bash(npx *)",
-      "Bash(npm *)",
-      "Bash(yarn *)",
-      "Bash(bun *)",
-      "Bash(bunx *)",
       "Bash(git -C * push *)",
       "Bash(git remote *)",
       "Bash(codex exec *)",
       "Bash(codex *)",
       "Bash(git config core.hooksPath*)",
-      "Edit(eslint.config.*)",
-      "Edit(biome.json)",
-      "Edit(biome.jsonc)",
-      "Edit(knip.json)",
-      "Edit(.dependency-cruiser.cjs)",
-      "Edit(stryker.config.*)",
-      "Edit(ruff.toml)",
       "Edit(.husky/**)",
       "Edit(/@HARNESS@/**)"
     ],
@@ -89,17 +49,10 @@
       "denyRead": [
         "~/.ssh",
         "~/.aws",
-        "~/.config/gh",
-        "~/.supabase"
-      ]
-    },
-    "network": {
-      "allowedDomains": [
-        "registry.npmjs.org"
+        "~/.config/gh"
       ]
     },
     "excludedCommands": [
-      "supabase *",
       "docker *",
       "codex exec *"
     ]

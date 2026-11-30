@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(supabase db push *)",
+      "Bash(supabase db reset *)",
+      "Bash(supabase db query --linked *)",
+      "Bash(supabase db pull --linked *)",
+      "Bash(supabase migration repair *)",
+      "Edit(.squawk.toml)"
+    ]
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyRead": [
+        "~/.supabase"
+      ]
+    },
+    "excludedCommands": [
+      "supabase *"
+    ]
+  }
+}
