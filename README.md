@@ -60,7 +60,7 @@ flowchart LR
 ## Quick start
 
 ```bash
-git clone <this repo> ~/code/ai-harness
+git clone https://github.com/martinomancino/ai-harness.git ~/code/ai-harness
 cd ~/code/ai-harness
 ./install.sh supabase react    # packs are optional; re-run any time to update
 ```
