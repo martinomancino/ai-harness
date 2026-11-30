@@ -125,9 +125,12 @@ removed=()
 if $uninstall; then
   [ -f "$settings" ] && settings_merge ""
   remove_manifest_files ""
-  if [ -f "$tools/pnpm-cooldown" ] && command -v pnpm >/dev/null; then
-    pnpm config delete --global minimumReleaseAge >/dev/null 2>&1 || true
-    echo "Removed pnpm's global 7-day cooldown (the harness had set it)."
+  if [ -f "$tools/pnpm-cooldown" ]; then
+    if pnpm config delete --global minimumReleaseAge >/dev/null 2>&1; then
+      echo "Removed pnpm's global 7-day cooldown (the harness had set it)."
+    else
+      echo "Couldn't remove pnpm's 7-day cooldown (pnpm didn't run); remove it with: pnpm config delete --global minimumReleaseAge"
+    fi
   fi
   rm -rf "$tools/hooks" "$tools/scripts" "$tools/state" "$manifest" "$tools/source" "$tools/pnpm-cooldown"
   echo "Harness removed from $root (${#removed[@]} files, plus its hooks and settings)."
@@ -199,15 +202,22 @@ rm -f "$stage.settings.json"
 [ "$before" = "$(cat "$settings")" ] || updated+=("settings.json (harness permissions, sandbox and hooks merged)")
 
 # 5. Supply chain: pnpm refuses package versions published less than 7 days ago, in every project.
+# Best effort: a missing or broken pnpm (a Corepack shim with a half-downloaded version, say) is
+# reported and skipped, never a reason to fail an install that has already been done.
 cooldown=""
-if command -v pnpm >/dev/null; then
+if ! command -v pnpm >/dev/null; then
+  :
+elif ! pnpm --version >/dev/null 2>&1; then
+  cooldown="skipped: pnpm is on your PATH but doesn't run (try: pnpm --version). Fix it and re-run to set the 7-day cooldown"
+else
   current=$(pnpm config get minimumReleaseAge 2>/dev/null || true)
-  if [ -z "$current" ] || [ "$current" = undefined ]; then
-    pnpm config set --global minimumReleaseAge 10080 >/dev/null
+  if [ -n "$current" ] && [ "$current" != undefined ]; then
+    cooldown="pnpm minimumReleaseAge already set ($current minutes); left as is"
+  elif pnpm config set --global minimumReleaseAge 10080 >/dev/null 2>&1; then
     : >"$tools/pnpm-cooldown"
     cooldown="set pnpm's global minimumReleaseAge to 10080 (7 days)"
   else
-    cooldown="pnpm minimumReleaseAge already set ($current minutes); left as is"
+    cooldown="skipped: pnpm config set failed; set it yourself with: pnpm config set --global minimumReleaseAge 10080"
   fi
 fi
 

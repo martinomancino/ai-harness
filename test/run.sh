@@ -86,6 +86,16 @@ echo '{ broken' >"$work/bad.json"
 out=$(CLAUDE_CONFIG_DIR="$work/badhome" bash -c 'mkdir -p "$CLAUDE_CONFIG_DIR" && cp "$1" "$CLAUDE_CONFIG_DIR/settings.json" && "$2/install.sh"' _ "$work/bad.json" "$here" 2>&1); status=$?
 check "refuses to touch an invalid settings.json" bash -c '[ "$0" -ne 0 ] && grep -q "not valid JSON" <<<"$1" && cmp -s "$2" "$3"' "$status" "$out" "$work/bad.json" "$work/badhome/settings.json"
 
+# A pnpm that's on PATH but crashes (a Corepack shim with a missing download) mustn't stop the install.
+mkdir -p "$work/brokenbin"
+printf '#!/bin/sh\necho "Error: Cannot find module pnpm.cjs" >&2\nexit 1\n' >"$work/brokenbin/pnpm"
+chmod +x "$work/brokenbin/pnpm"
+out=$(CLAUDE_CONFIG_DIR="$work/brokenhome" PATH="$work/brokenbin:$PATH" "$here/install.sh" 2>&1); status=$?
+check "a broken pnpm doesn't stop the install" bash -c '[ "$0" -eq 0 ] && [ -f "$1/rules/standards.md" ]' "$status" "$work/brokenhome"
+check "and it says the cooldown was skipped" has "$out" "pnpm is on your PATH but doesn't run"
+out=$(CLAUDE_CONFIG_DIR="$work/brokenhome" PATH="$work/brokenbin:$PATH" "$here/install.sh" --uninstall 2>&1); status=$?
+check "uninstall works with a broken pnpm too" test "$status" -eq 0
+
 echo "permissions and supply chain"
 for rule in "Bash(npm *)" "Bash(npx *)" "Bash(pnpm add *)" "Bash(pnpm dlx *)" "Bash(git push *)" "Bash(codex exec *)" "Edit(package.json)" "Edit(/$tools/**)"; do
   check "asks before $rule" bash -c 'jq -e --arg r "$1" ".permissions.ask | index(\$r)" "$0" >/dev/null' "$s" "$rule"
