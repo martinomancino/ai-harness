@@ -146,3 +146,10 @@ Format:
   - Expected: opening any repo gives the gate, reviewer, loop and learning with zero project files; `git status` stays clean after a session.
   - Observed:
   - Status: active
+
+## H-16: Rules adopted on judgement, without measuring them
+- Seen: 2026-11-30, review of Harness² (arXiv:2610.14224). Evidence: /harness-tune proposed checks from clustered lessons with no test of what they'd catch or wrongly flag.
+- Attempt 2026-11-30: `probe.mjs` replays a candidate line rule or command over recorded-case and near-miss examples and the last 100 commits; /harness-tune must probe, judge each hit, and put the numbers in the Expected line.
+  - Expected: fewer promoted checks revised or removed for false positives; every new check entry carries probe numbers.
+  - Observed:
+  - Status: active

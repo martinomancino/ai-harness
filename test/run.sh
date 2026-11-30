@@ -192,6 +192,31 @@ check "never prints the secret itself" bash -c '! grep -Eq "A{20}|Z{16}" <<<"$0"
 git -C "$p" rm -q --cached .env.local
 rm "$p/src/lib-config.ts" "$p/NOTES.md" "$p/.env.local"
 
+echo "probe"
+probe="$tools/scripts/probe.mjs"
+printf 'export const ids = (x?: string[]) => x ?? [];\n' >"$p/src/services/ids.ts"
+git -C "$p" add -A && git -C "$p" commit -qm "add ids"
+planted=$(git -C "$p" rev-parse --short=8 HEAD)
+printf 'it("lists", () => { const y = z ?? []; });\n' >"$p/src/services/ids.test.ts"
+git -C "$p" add -A && git -C "$p" commit -qm "add ids test"
+printf 'const v = maybe ?? [];\n' >"$work/bad.ts"
+printf 'const v = maybe ?? defaultIds;\n' >"$work/good.ts"
+out=$(cd "$p" && node "$probe" --pattern '\?\? \[\]' --bad "$work/bad.ts" --good "$work/good.ts" 2>&1); status=$?
+check "probe: the rule catches the recorded case and spares the near-miss" bash -c '[ "$0" -eq 0 ] && grep -q "1/1 bad flagged, 0/1 good flagged" <<<"$1"' "$status" "$out"
+check "probe: lists where it would have fired in history" has "$out" "$planted  src/services/ids.ts:1"
+check "probe: source scope leaves tests out" bash -c '! grep -q "ids.test.ts" <<<"$0"' "$out"
+out=$(cd "$p" && node "$probe" --pattern '\?\? \[\]' --scope test 2>&1)
+check "probe: test scope looks at tests only" bash -c 'grep -q "ids.test.ts" <<<"$0" && ! grep -q "ids.ts:" <<<"$0"' "$out"
+out=$(cd "$p" && node "$probe" --pattern 'maybe \?\? \[\]' --bad "$work/bad.ts" --good "$work/bad.ts" 2>&1); status=$?
+check "probe: fails when the rule flags a good example" bash -c '[ "$0" -eq 1 ] && grep -q "WRONGLY FLAGGED" <<<"$1"' "$status" "$out"
+out=$(cd "$p" && node "$probe" --pattern 'nothing-matches' --bad "$work/bad.ts" 2>&1); status=$?
+check "probe: fails when the rule misses a recorded case" bash -c '[ "$0" -eq 1 ] && grep -q "MISSED" <<<"$1"' "$status" "$out"
+out=$(cd "$p" && node "$probe" --command 'grep -l "?? \[\]" $PROBE_FILES || true' --commits 5 2>&1)
+check "probe: runs any command over past commits" has "$out" "$planted  src/services/ids.ts"
+check "probe: leaves no scratch worktree and a clean tree" bash -c '[ "$(git -C "$0" worktree list | wc -l | tr -d " ")" -eq 1 ] && [ -z "$(git -C "$0" status --porcelain)" ]' "$p"
+check "probe: rejects ambiguous arguments" bash -c 'cd "$0" && node "$1" --pattern x --command y; [ $? -eq 2 ]' "$p" "$probe"
+check "harness-tune probes before proposing" bash -c 'grep -q "Probe each candidate check" "$0" && grep -q "$1" "$0"' "$claude/skills/harness-tune/SKILL.md" "$probe"
+
 echo "hooks without project tools"
 bare="$work/bare"
 mkdir -p "$bare"
@@ -259,6 +284,11 @@ if $gates; then
   (cd "$p" && bash "$tools/scripts/mutate.sh" --fail-under 90 >/dev/null 2>&1); status=$?
   check "--fail-under turns a low score into a failure" test "$status" -eq 1
   git -C "$p" checkout -q src/services/stories.ts
+  printf 'export function log(): void {\n  console.log("x");\n}\n' >"$p/src/services/log.ts"
+  git -C "$p" add -A && git -C "$p" commit -qm "add log"
+  logged=$(git -C "$p" rev-parse --short=8 HEAD)
+  out=$(cd "$p" && node "$probe" --command 'node_modules/.bin/oxlint -A all -D no-console $PROBE_FILES' --commits 10 2>&1)
+  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged"
   check "the gate left nothing behind in the project" bash -c '[ -z "$(git -C "$0" status --porcelain --ignored | grep -Ev "node_modules|pnpm-lock.yaml")" ]' "$p"
 fi
 

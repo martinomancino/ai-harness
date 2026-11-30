@@ -49,7 +49,8 @@ flowchart LR
   [How](docs/how-it-works.md#the-executorcritic-loop)
 - **Learning from mistakes.** Hooks capture your corrections and every review's findings, per project.
   `/harness-tune` clusters them with auto memory and PR comments and promotes anything seen twice into
-  a check, in the project or in the harness. [How it learns](docs/learning.md)
+  a check, in the project or in the harness, after probing it on the recorded cases and your last 100
+  commits to measure what it catches and what it would wrongly flag. [How it learns](docs/learning.md)
 - **A harness log.** Every rule records the problem it targets, what it was expected to do and what
   happened. `/harness-tune` reads it before changing anything, which matters most after a model switch.
 - **Curated third-party skills**, fetched from their authors at pinned commits: Matt Pocock's grilling,
@@ -112,7 +113,7 @@ core/.claude/                   mirrors ~/.claude
   skills/                         staff-review, build-review, harness-tune
   settings.json                   permissions, sandbox and hooks, merged into yours
   ai-harness/hooks/               post-edit, stop-verify, lesson capture
-  ai-harness/scripts/             slop-check, mutation testing, lessons
+  ai-harness/scripts/             slop-check, mutation testing, rule probe, lessons
 packs/supabase/.claude/         migration rules and db-check (Squawk + Supabase advisors)
 packs/react/.claude/            path-scoped rules for React UIs
 test/                           self-test: installer and real hooks on a fixture project

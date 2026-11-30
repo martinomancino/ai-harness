@@ -14,7 +14,9 @@ flowchart LR
     capture --> T["/harness-tune<br/>cluster by root cause, count"]
     T -- "seen twice, or once with real damage" --> F["strongest fix:<br/>type → lint → arch → test<br/>→ slop-check → hook → prose"]
     T -- one-off --> K["stays in the inbox"]
-    F --> L["harness-log entry<br/>expected effect"]
+    F --> P["probe on history:<br/>recorded cases, near-misses,<br/>last 100 commits"]
+    P -- "misses or false alarms" --> F
+    P --> L["harness-log entry<br/>expected effect, with the numbers"]
     L -. next harvest checks it worked .-> T
 ```
 
@@ -49,10 +51,45 @@ Run `/harness-tune` with no argument. It:
    security at risk). One-offs stay in the inbox: a rule written from one incident over-fits;
 4. picks the most deterministic fix, using the same ladder as every other rule, and refuses to repeat
    a fix the log says already failed;
-5. proposes a diff plus log entries with an expected effect, and applies nothing until you approve.
+5. **probes** each proposed check on the repository before showing it to you (below);
+6. proposes a diff plus log entries with an expected effect, and applies nothing until you approve.
 
 After you approve, it clears the promoted items from the inbox and deletes auto-memory notes that are
 now enforced, so the same lesson isn't carried twice: once as a check and once as prose.
+
+## Probe: measure a rule before adopting it
+
+A rule written from two incidents can still miss the real cases or fire on correct code, and you'd
+only find out after it's been annoying you for a week. So `/harness-tune` measures each candidate
+check first, with [`probe.mjs`](../core/.claude/ai-harness/scripts/probe.mjs):
+
+- **Recorded cases.** It writes a minimal example of each instance in the cluster (`--bad`) and one to
+  three near-misses: correct code that looks similar (`--good`). The rule must flag every bad example
+  and none of the good ones.
+- **History.** It replays the rule over the last 100 commits and lists every place it would have
+  fired. A line rule (`--pattern`) is checked on added lines; anything else (`--command`), such as
+  the project's linter with only the candidate rule or an edited copy of slop-check, runs in a
+  scratch checkout of each commit. The working tree is never touched.
+- **Judgement.** Claude reads each history hit and calls it a real instance or a false positive.
+
+```text
+probe: /\?\? \[\]/ on source files
+examples: 3/3 bad flagged, 0/2 good flagged
+history: 87 commits touching source files (4120 added lines); flagged 6 lines in 5 commits (6%)
+Judge each: a real instance of the mistake, or a false positive?
+  9f2c41aa  src/services/orders.ts:41  return order.items ?? [];
+  ...
+```
+
+A rule that misses a recorded case or flags a near-miss gets fixed and probed again. One where more
+than about a third of the judged hits are false positives becomes a warning, gets narrowed, or goes
+back to being a reviewer instruction. The numbers go into the harness-log entry ("catches 3/3
+recorded cases, 0/2 near-misses; 6 history hits, 5 real"), so the next harvest has a baseline to
+check the rule against, and the examples become test cases once the rule is approved.
+
+The idea of probing candidate harness edits before composing them comes from Harness²
+([arXiv:2610.14224](https://arxiv.org/abs/2610.14224)), which does it without ground truth and
+without a human. Here the ground truth is your own history and the call stays yours.
 
 ## Why not just rely on auto memory?
 
@@ -85,5 +122,7 @@ across repos, which is the strongest case for a harness-wide rule.
   go back to the simpler version?") can slip through; ask Claude to remember them, or add the phrase.
 - Clustering and the twice-seen threshold are judgement calls made by the model during harvest. That's
   why harvest only proposes and you approve.
+- The probe is only as good as the history: in a young repo with a few dozen commits, its history
+  numbers say little, and `/harness-tune` says so. The recorded-case and near-miss examples still hold.
 - A promoted check is only as good as its expected-effect line. The next harvest checks it against
   new evidence; entries that didn't work get revised, not quietly kept.

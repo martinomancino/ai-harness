@@ -18,7 +18,8 @@
       "Bash(gh pr diff *)",
       "Bash(gh issue view *)",
       "Bash(bash @HARNESS@/scripts/lessons.sh *)",
-      "Bash(cat @HARNESS@/source)"
+      "Bash(cat @HARNESS@/source)",
+      "Bash(node @HARNESS@/scripts/probe.mjs *)"
     ],
     "ask": [
       "Edit(.oxlintrc.json)",
