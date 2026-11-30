@@ -252,6 +252,39 @@ echo "print('hi')" >"$bare/app.py"
 check "edit hook is a no-op where the project has no tools" bash -c 'event() { jq -n --arg f "$1/app.py" --arg c "$1" "{session_id: \"bare\", cwd: \$c, tool_input: {file_path: \$f}}"; }; event "$0" | "$1/hooks/post-edit.sh"' "$bare" "$tools"
 check "stop gate passes outside git with nothing to run" bash -c 'jq -n --arg c "$0" "{session_id: \"bare\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$bare" "$tools"
 check "stop gate does nothing when Claude edited nothing" bash -c 'jq -n --arg c "$0" "{session_id: \"fresh\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
+# Related tests run the way the project's own test script does. A fake runner records how it was called.
+fake="$work/fakejest"
+mkdir -p "$fake/src" "$fake/node_modules/.bin"
+echo 'export const a = 1;' >"$fake/src/a.ts"
+for runner in jest vitest; do
+  printf '#!/bin/sh\n{ echo "runner=%s"; echo "TEST_TYPE=${TEST_TYPE:-}"; echo "NODE_OPTIONS=${NODE_OPTIONS:-}"; echo "args=$*"; } >"%s/calls.log"\nexit ${FAKE_FAIL:-0}\n' "$runner" "$fake" >"$fake/node_modules/.bin/$runner"
+  chmod +x "$fake/node_modules/.bin/$runner"
+done
+gate_with_scripts() { # devDependency scripts-json: a fresh session that edited src/a.ts
+  jq -n --arg d "$1" --argjson s "$2" '{name: "fake", devDependencies: {($d): "1"}, scripts: $s}' >"$fake/package.json"
+  rm -f "$fake/calls.log"
+  session="fake-$RANDOM$RANDOM"
+  edit_hook "$session" "$fake" "$fake/src/a.ts" >/dev/null 2>&1
+}
+run_gate() { out=$(event "$session" "$fake" | FAKE_FAIL=${1:-0} "$tools/hooks/stop-verify.sh" 2>&1); status=$?; } # [fail]
+gate_with_scripts jest '{"test": "jest", "test:unit": "TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit", "test:integration": "TEST_TYPE=integration jest"}'
+run_gate
+check "tests run like the project's test:unit script (its env and flags)" bash -c 'grep -qx "TEST_TYPE=unit" "$0" && grep -qx "NODE_OPTIONS=--experimental-vm-modules" "$0" && grep -q "^args=--runInBand --forceExit --ci --passWithNoTests --findRelatedTests .*/src/a.ts$" "$0"' "$fake/calls.log"
+gate_with_scripts jest '{"test:unit": "TEST_TYPE=unit jest"}'
+run_gate 1
+check "a failure names the script it ran" bash -c '[ "$0" -eq 2 ] && grep -q "## tests: \"test:unit\" script (jest)" <<<"$1"' "$status" "$out"
+gate_with_scripts jest '{"test": "turbo run test"}'
+run_gate 1
+check "a test script that isn't plain jest/vitest is skipped, not guessed" bash -c '[ "$0" -eq 0 ] && [ ! -f "$1" ]' "$status" "$fake/calls.log"
+gate_with_scripts jest '{}'
+run_gate
+check "without a test script the runner is called directly" bash -c 'grep -qx "TEST_TYPE=" "$0" && grep -q "^args=--ci --passWithNoTests --findRelatedTests " "$0"' "$fake/calls.log"
+gate_with_scripts vitest '{"test": "vitest run --coverage"}'
+run_gate
+check "a vitest script becomes vitest related, keeping its flags" bash -c 'grep -qx "runner=vitest" "$0" && grep -q "^args=related --run --passWithNoTests --allowOnly=false --coverage .*/src/a.ts$" "$0"' "$fake/calls.log"
+rm -f "$fake/calls.log"
+
+check "session state files are named after the session" test -f "$tools/state/$session.files"
 check "hooks wrote nothing into the projects" bash -c '[ -z "$(git -C "$0" status --porcelain)" ] && [ "$(ls -A "$1")" = app.py ]' "$p" "$bare"
 
 if $gates; then
@@ -288,7 +321,7 @@ if $gates; then
   sed -i.bak 's/listStoriesByOwner(userId, 20)/[]/' "$p/src/services/stories.ts" && rm -f "$p/src/services/stories.ts.bak"
   edit_hook s4 "$p" "$p/src/services/stories.ts" >/dev/null 2>&1
   out=$(stop_hook s4 "$p" 2>&1); status=$?
-  check "related tests that fail block (vitest)" bash -c '[ "$0" -eq 2 ] && grep -q "## tests (vitest)" <<<"$1"' "$status" "$out"
+  check "related tests that fail block (vitest)" bash -c '[ "$0" -eq 2 ] && grep -q "## tests: \"test\" script (vitest)" <<<"$1"' "$status" "$out"
   cp "$work/stories.ts" "$p/src/services/stories.ts"
   check "fixing it lets Claude finish" bash -c 'jq -n --arg c "$0" "{session_id: \"s4\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
 

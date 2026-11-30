@@ -77,8 +77,9 @@ These are the project's, run on the files Claude edited:
   counting only errors in edited files. TypeScript 7's `tsc` works the same way.
 - **Lint:** the project's Oxlint, ESLint or Biome, with the project's config. The edit hook applies
   safe fixes first and sends the rest back to Claude straight away.
-- **Tests:** `vitest related --run --allowOnly=false` or `jest --findRelatedTests`, so only tests that
-  import the edited files run and a focused test can't make a suite look green.
+- **Tests:** the tests related to the edited files, run through the project's own `test:unit` or `test`
+  script with its environment and flags ([details](how-it-works.md#tests-run-the-projects-way)).
+  Vitest runs with `--allowOnly=false`, so a focused test can't make a suite look green.
 
 **Coverage percentage is deliberately not a gate.** It rewards tests that execute code without
 checking anything. What the harness uses instead:

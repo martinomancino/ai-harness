@@ -29,7 +29,8 @@ lessons_dir() { # root
 
 session_file() { # input-json suffix
   local id
-  id=$(jq -r '.session_id // "default"' <<<"$1" 2>/dev/null | tr -c 'A-Za-z0-9_-' '_')
+  id=$(jq -r '.session_id // "default"' <<<"$1" 2>/dev/null)
+  id=${id//[^A-Za-z0-9_-]/_}
   mkdir -p "$HARNESS_DIR/state"
   printf '%s/state/%s.%s' "$HARNESS_DIR" "$id" "$2"
 }
@@ -101,3 +102,44 @@ run_linter() { # dir tool fix files...
       (cd "$dir" && "$bin" lint ${args[@]+"${args[@]}"} "$@") ;;
   esac
 }
+
+# Related tests, run the way the project runs its own fast tests. Uses the package's "test:unit" or
+# "test" script when it is a single jest or vitest command, keeping its environment variables and
+# flags (TEST_TYPE, NODE_OPTIONS, --runInBand, ...), because those can decide which tests run and
+# how. Without such a script it runs the runner directly. Prints "label<newline>command", or
+# nothing when the script does something else (turbo, several commands): the caller then skips
+# rather than guess at the project's setup.
+TEST_SCRIPT_RE='^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|cross-env|npx|pnpm[[:space:]]+exec)[[:space:]]+)*(jest|vitest)([[:space:]]|$)'
+related_tests_command() { # dir default-runner files...
+  local dir=$1 runner=$2 script="" name label f files=""
+  shift 2
+  for f in "$@"; do files+=" $(printf '%q' "$f")"; done
+  for name in test:unit test; do
+    script=$(jq -r --arg n "$name" '.scripts[$n] // empty' "$dir/package.json" 2>/dev/null)
+    [ -n "$script" ] && break
+  done
+  if [ -z "$script" ]; then
+    script=$runner label="$runner"
+  else
+    case "$script" in *'&&'* | *'||'* | *';'* | *'|'*) return 0 ;; esac
+    [[ $script =~ $TEST_SCRIPT_RE ]] || return 0
+    runner=${BASH_REMATCH[3]} label="\"$name\" script ($runner)"
+  fi
+  case "$runner" in
+    jest) printf '%s\n%s --ci --passWithNoTests --findRelatedTests%s' "$label" "$script" "$files" ;;
+    vitest) printf '%s\n%s%s' "$label" "$(sed -E 's/(^|[[:space:]])vitest([[:space:]]+(run|watch))?([[:space:]]|$)/\1vitest related --run --passWithNoTests --allowOnly=false\4/' <<<"$script")" "$files" ;;
+  esac
+}
+
+# Every node_modules/.bin from dir up to the root, as a PATH prefix (what `pnpm run` provides).
+node_bins() { # dir root
+  local dir=$1 path=""
+  while :; do
+    [ -d "$dir/node_modules/.bin" ] && path+="$dir/node_modules/.bin:"
+    [ "$dir" = "$2" ] || [ "$dir" = / ] && break
+    dir=$(dirname "$dir")
+  done
+  printf '%s' "$path"
+}
+declares_tests() { declares "$1" vitest || declares "$1" jest; } # dir
+

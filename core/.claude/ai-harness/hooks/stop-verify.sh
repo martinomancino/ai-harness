@@ -6,7 +6,8 @@
 #   - typecheck: the nearest tsconfig.json with the project's tsc; errors count only when they
 #     are in an edited file, so a codebase with existing errors doesn't block every session;
 #   - lint: the project's oxlint, eslint or biome on the edited files;
-#   - tests: the project's vitest or jest, on tests related to the edited files;
+#   - tests: the tests related to the edited files, run like the project's own "test:unit" or
+#     "test" script (its env and flags), else with its vitest or jest directly;
 #   - Python: ruff, when the project configures it;
 #   - migrations: the Supabase pack's db-check, when installed.
 # Your own uncommitted work is never checked. Exit 2 blocks the stop and shows stderr to Claude.
@@ -91,15 +92,17 @@ if [ "${#js[@]}" -gt 0 ]; then
   per_group lint < <(for f in "${js[@]}"; do spec=$(linter_for "$f" "$root") && printf '%s\t%s\n' "$spec" "$f"; done | sort)
 fi
 
-# 4. Tests related to the edited files.
-vitest_related() { local dir=$1 out; shift
-  out=$(cd "$dir" && "$(bin_from "$dir" vitest)" related --run --passWithNoTests --allowOnly=false "$@" 2>&1) || fail "tests (vitest)" "$out"; }
-jest_related() { local dir=$1 out; shift
-  out=$(cd "$dir" && "$(bin_from "$dir" jest)" --ci --passWithNoTests --findRelatedTests "$@" 2>&1) || fail "tests (jest)" "$out"; }
-if [ "${#js[@]}" -gt 0 ]; then
-  per_group vitest_related < <(group declares vitest "${js[@]}")
-  per_group jest_related < <(group declares jest "${js[@]}")
-fi
+# 4. Tests related to the edited files, the way the project's own test script runs them.
+related_tests() { # dir files...
+  local dir=$1 runner spec label cmd out
+  shift
+  if declares "$dir" vitest; then runner=vitest; else runner=jest; fi
+  spec=$(related_tests_command "$dir" "$runner" "$@")
+  [ -n "$spec" ] || return 0 # a test script that isn't a plain jest/vitest command: don't guess
+  label=${spec%%$'\n'*} cmd=${spec#*$'\n'}
+  out=$(cd "$dir" && PATH="$(node_bins "$dir" "$root")$PATH" bash -c "$cmd" 2>&1) || fail "tests: $label" "$out"
+}
+[ "${#js[@]}" -gt 0 ] && per_group related_tests < <(group declares_tests x "${js[@]}")
 
 # 5. Python.
 if [ "${#py[@]}" -gt 0 ] && uses_ruff "$root" && ruff=$(ruff_bin "$root"); then
