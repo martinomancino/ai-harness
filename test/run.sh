@@ -22,7 +22,8 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 
 passed=0 failed=0
 ok() { passed=$((passed + 1)); printf '  ok   %s\n' "$1"; }
-fail() { failed=$((failed + 1)); printf '  FAIL %s\n' "$1"; }
+fail() { failed=$((failed + 1)); printf '  FAIL %s\n' "$1"; return 1; }
+show() { printf '%s\n' "$1" | tail -n 15 | sed 's/^/       | /'; } # context for a failure in CI logs
 check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else fail "$name"; fi; }
 has() { grep -q -- "$2" <<<"$1"; }
 
@@ -288,7 +289,7 @@ if $gates; then
   git -C "$p" add -A && git -C "$p" commit -qm "add log"
   logged=$(git -C "$p" rev-parse --short=8 HEAD)
   out=$(cd "$p" && node "$probe" --command 'node_modules/.bin/oxlint -A all -D no-console $PROBE_FILES' --commits 10 2>&1)
-  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged"
+  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged" || show "$out"
   check "the gate left nothing behind in the project" bash -c '[ -z "$(git -C "$0" status --porcelain --ignored | grep -Ev "node_modules|pnpm-lock.yaml")" ]' "$p"
 fi
 
