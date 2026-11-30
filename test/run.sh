@@ -12,8 +12,12 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 gates=false
 [ "${1:-}" = "--gates" ] && gates=true
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Work through a symlink, as macOS does for /tmp and as a symlinked projects folder would: the hooks
+# must compare paths in their physical form.
+work_real=$(mktemp -d)
+ln -s "$work_real" "$work_real.link"
+work="$work_real.link"
+trap 'rm -rf "$work_real" "$work_real.link"' EXIT
 real_home=$HOME
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config"
 unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR
@@ -121,7 +125,7 @@ prompt "/staff-review"
 prompt "Why did you add a factory here?
 It has one implementation."
 lessons=$(cd "$p" && bash "$tools/scripts/lessons.sh" path)
-check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/lessons/project-*) [ "$(cat "$0/project")" = "$2" ];; *) exit 1;; esac' "$lessons" "$tools" "$p"
+check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/lessons/project-*) [ "$(cat "$0/project")" = "$(cd "$2" && pwd -P)" ];; *) exit 1;; esac' "$lessons" "$tools" "$p"
 check "captures a correction" grep -q "try/catch" "$lessons/inbox.md"
 check "ignores a non-correction and slash commands" test "$(grep -c '^- ' "$lessons/inbox.md")" -eq 2
 check "multi-line prompt is stored on one line" grep -q "factory here? It has one" "$lessons/inbox.md"
