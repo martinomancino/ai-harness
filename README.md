@@ -61,6 +61,31 @@ flowchart LR
   debugging and architecture skills, Supabase's official Postgres skills, Vercel's React skills and
   Anthropic's browser testing. [Which and why](docs/skills.md)
 
+## Requirements
+
+**To install** (the installer checks these first and tells you how to install anything missing):
+
+| Tool | Why | macOS | Debian/Ubuntu |
+| --- | --- | --- | --- |
+| git | fetching skills, finding the project, slop-check | `xcode-select --install` | `apt install git` |
+| Node 18+ | slop-check, the probe and the settings merge | `brew install node` | `apt install nodejs` |
+| jq | the hooks read Claude Code's JSON input | `brew install jq` | `apt install jq` |
+| perl | the installer | ships with macOS | ships with Debian/Ubuntu |
+
+Nothing is needed in your projects: the gate uses whatever each one already has (tsc, Oxlint, ESLint
+or Biome, Prettier, Vitest or Jest, ruff).
+
+**Optional**, each switching on one feature:
+
+| Tool | Feature | If missing |
+| --- | --- | --- |
+| pnpm | the global 7-day cooldown on new package versions | skipped, with a note |
+| Stryker in a project (`@stryker-mutator/core` + its runner) | mutation results in `/build-review` | the loop says so and carries on |
+| `squawk-cli` (project or global) | migration linting (Supabase pack) | skipped, with a note |
+| Supabase CLI + Docker, stack running | Supabase's schema advisors (Supabase pack) | skipped, with a note |
+| `codex` CLI, signed in | the cross-model critic in `/build-review --panel` | that critic is skipped |
+| Python 3 + Playwright | the `webapp-testing` skill (React pack) | that skill can't run |
+
 ## Quick start
 
 ```bash
@@ -69,9 +94,8 @@ cd ~/code/ai-harness
 ./install.sh supabase react    # packs are optional; re-run any time to update
 ```
 
-Restart Claude Code. That's all: open any project and the harness is there. It needs `git`, `node`,
-`jq` and `perl` (`brew install jq`; the rest ship with macOS). Your existing `~/.claude/settings.json` is
-merged, not replaced, and backed up first.
+Restart Claude Code. That's all: open any project and the harness is there. Your existing
+`~/.claude/settings.json` is merged, not replaced, and backed up first.
 
 To update, `git pull` and run `./install.sh` again with the same packs. Leaving a pack out removes it.
 `./install.sh --uninstall` takes out exactly what it added and keeps your captured lessons.

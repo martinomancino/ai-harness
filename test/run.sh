@@ -96,6 +96,17 @@ check "and it says the cooldown was skipped" has "$out" "pnpm is on your PATH bu
 out=$(CLAUDE_CONFIG_DIR="$work/brokenhome" PATH="$work/brokenbin:$PATH" "$here/install.sh" --uninstall 2>&1); status=$?
 check "uninstall works with a broken pnpm too" test "$status" -eq 0
 
+# Missing tools are all reported at once, with the command to install them.
+mkdir -p "$work/minbin"
+for t in dirname git perl; do ln -s "$(command -v "$t")" "$work/minbin/$t"; done
+out=$(PATH="$work/minbin" "$BASH" "$here/install.sh" 2>&1); status=$?
+check "lists every missing tool with install commands" bash -c '[ "$0" -eq 1 ] && grep -q "missing node jq" <<<"$1" && grep -q "brew install node jq" <<<"$1" && grep -q "apt install nodejs jq" <<<"$1"' "$status" "$out"
+mkdir -p "$work/oldnode"
+printf '#!/bin/sh\ncase "$1" in -p) echo 16 ;; *) echo v16.20.0 ;; esac\n' >"$work/oldnode/node"
+chmod +x "$work/oldnode/node"
+out=$(CLAUDE_CONFIG_DIR="$work/oldnodehome" PATH="$work/oldnode:$PATH" "$here/install.sh" 2>&1); status=$?
+check "refuses Node older than 18" bash -c '[ "$0" -eq 1 ] && grep -q "Node 18 or later is required (found v16.20.0)" <<<"$1" && [ ! -e "$2" ]' "$status" "$out" "$work/oldnodehome/settings.json"
+
 echo "permissions and supply chain"
 for rule in "Bash(npm *)" "Bash(npx *)" "Bash(pnpm add *)" "Bash(pnpm dlx *)" "Bash(git push *)" "Bash(codex exec *)" "Edit(package.json)" "Edit(/$tools/**)"; do
   check "asks before $rule" bash -c 'jq -e --arg r "$1" ".permissions.ask | index(\$r)" "$0" >/dev/null' "$s" "$rule"

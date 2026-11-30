@@ -5,6 +5,7 @@
 #   ./install.sh --uninstall    remove everything it installed (your lessons are kept)
 #
 # Packs: supabase, react. Nothing is written into any project.
+# Needs git, Node 18+, jq and perl; it checks for them first and says how to install what's missing.
 #
 # What it does:
 #   - skills, agents and rules go into ~/.claude/{skills,agents,rules}; hooks and scripts into
@@ -30,9 +31,23 @@ for arg in "$@"; do
        packs+=("$arg") ;;
   esac
 done
+# Required tools, all checked up front so one run tells you everything that's missing.
+missing=()
 for tool in git node jq perl; do
-  command -v "$tool" >/dev/null || { echo "error: $tool is required (the hooks use it). macOS: brew install $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null || missing+=("$tool")
 done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "error: missing ${missing[*]} (the installer and the hooks need them). Install, then re-run:" >&2
+  echo "  macOS:          brew install ${missing[*]}" >&2
+  apt=("${missing[@]/#node/nodejs}") # Debian names the package nodejs
+  echo "  Debian/Ubuntu:  sudo apt install ${apt[*]}" >&2
+  exit 1
+fi
+node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+if [ "$node_major" -lt 18 ]; then
+  echo "error: Node 18 or later is required (found $(node --version 2>/dev/null || echo none)). macOS: brew install node" >&2
+  exit 1
+fi
 
 mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 root=$(cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && pwd)
