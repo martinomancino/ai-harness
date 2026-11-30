@@ -76,7 +76,8 @@ check on this repository before the user sees it:
    - a line rule: `node @HARNESS@/scripts/probe.mjs --pattern '<regex>' --bad <f>... --good <f>...`
      (add `--scope test` for rules about tests);
    - anything else: `--command '<cmd>'`, run in a scratch checkout of each recent commit with
-     `$PROBE_FILES` and `$PROBE_BASE` set. For example, the project linter with only the candidate
+     `$PROBE_FILES` and `$PROBE_BASE` set. The command flags a commit by exiting non-zero (invert a
+     search: `! grep -n '<pattern>' $PROBE_FILES`). For example, the project linter with only the candidate
      rule: `pnpm exec oxlint -A all -D <rule> $PROBE_FILES`; or an edited copy of slop-check:
      `node /tmp/slop-check.mjs --quiet --base "$PROBE_BASE" $PROBE_FILES`.
 3. **Judge every history hit it lists:** a real instance of the mistake, or a false positive? Read

@@ -212,8 +212,10 @@ out=$(cd "$p" && node "$probe" --pattern 'maybe \?\? \[\]' --bad "$work/bad.ts" 
 check "probe: fails when the rule flags a good example" bash -c '[ "$0" -eq 1 ] && grep -q "WRONGLY FLAGGED" <<<"$1"' "$status" "$out"
 out=$(cd "$p" && node "$probe" --pattern 'nothing-matches' --bad "$work/bad.ts" 2>&1); status=$?
 check "probe: fails when the rule misses a recorded case" bash -c '[ "$0" -eq 1 ] && grep -q "MISSED" <<<"$1"' "$status" "$out"
-out=$(cd "$p" && node "$probe" --command 'grep -l "?? \[\]" $PROBE_FILES || true' --commits 5 2>&1)
-check "probe: runs any command over past commits" has "$out" "$planted  src/services/ids.ts"
+out=$(cd "$p" && node "$probe" --command '! grep -n "?? \[\]" $PROBE_FILES' --commits 5 2>&1)
+check "probe: runs any command over past commits" bash -c 'grep -q "$1  src/services/ids.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$planted"
+out=$(cd "$p" && GITHUB_ACTIONS=true node "$probe" --command 'echo "Found 0 warnings and 0 errors."' --commits 5 2>&1)
+check "probe: output alone isn't a hit (linters print summaries)" has "$out" "flagged 0 commits"
 check "probe: leaves no scratch worktree and a clean tree" bash -c '[ "$(git -C "$0" worktree list | wc -l | tr -d " ")" -eq 1 ] && [ -z "$(git -C "$0" status --porcelain)" ]' "$p"
 check "probe: rejects ambiguous arguments" bash -c 'cd "$0" && node "$1" --pattern x --command y; [ $? -eq 2 ]' "$p" "$probe"
 check "harness-tune probes before proposing" bash -c 'grep -q "Probe each candidate check" "$0" && grep -q "$1" "$0"' "$claude/skills/harness-tune/SKILL.md" "$probe"

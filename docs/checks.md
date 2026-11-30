@@ -104,7 +104,8 @@ branch (`--base <ref>`, or files as arguments), using per-test coverage so each 
 tests that reach it. It uses the project's Stryker: the project needs `@stryker-mutator/core` and the
 runner for its tests (`@stryker-mutator/vitest-runner` or `jest-runner`). With no `stryker.config.*`
 in the project it passes its settings on the command line and deletes its report afterwards, so it
-leaves nothing behind; with one, the project's config wins. It prints the score and every surviving mutant with its line:
+leaves nothing behind; with one, the project's config wins. It prints the score and every surviving
+mutant with its line:
 
 ```text
 Mutation score on changed code: 10% (1/10 mutants killed)
@@ -115,8 +116,8 @@ Bugs these tests would miss:
 
 It's report-only by default: in `/build-review` the survivors go to the critic as findings.
 `--fail-under <score>` makes it fail below a score, for a project's own CI if you want that. It's not
-in the Stop gate: on a large change it takes minutes,
-and an equivalent mutant (one that changes no behaviour) needs judgement, which the critic supplies.
+in the Stop gate: on a large change it takes minutes, and an equivalent mutant (one that changes no
+behaviour) needs judgement, which the critic supplies.
 Skips cleanly, with a note, when the project has no Stryker or no source file changed.
 
 ## Database (Supabase pack: [`db-check.sh`](../packs/supabase/.claude/ai-harness/scripts/db-check.sh))
@@ -142,6 +143,12 @@ When Claude edits a file under `supabase/migrations/`, the gate runs two checks:
   `ask` rule. Content-scoped ask rules still prompt when sandboxed commands are otherwise auto-approved,
   so a hallucinated package name can't be installed without you seeing it.
 - **New dependencies** in package.json are a slop-check warning that the reviewer has to look at.
+
+## Probing a new check
+
+Before `/harness-tune` proposes a new check, `probe.mjs` measures it on recorded examples and the last
+100 commits, so you see what it catches and what it would wrongly flag. See
+[How it learns](learning.md#probe-measure-a-rule-before-adopting-it).
 
 ## The reviewer
 

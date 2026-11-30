@@ -174,7 +174,7 @@ files, which is exactly what a build-then-critique loop is.
 
 The harness's rules are merged into your user settings, so they apply in every project:
 
-- **allow:** the harness's own scripts (slop-check, mutation testing, lessons), `pnpm
+- **allow:** the harness's own scripts (slop-check, mutation testing, rule probe, lessons), `pnpm
   typecheck/lint/test`, `pnpm exec vitest/tsc/oxlint/prettier/stryker`, `gh pr view/diff`,
   `gh issue view`
 - **ask:** editing any lint, type, test or formatter config (Oxlint, ESLint, Biome, Prettier,
@@ -194,7 +194,7 @@ data anywhere else, and reads of `~/.ssh`, `~/.aws`, `~/.config/gh` and `~/.supa
 Content-scoped ask rules still prompt for sandboxed commands, so auto-approval doesn't bypass them.
 Supabase, Docker and `codex exec` run outside the sandbox because they need Docker or their own network.
 
-Because the sandbox is now on in every project, a non-npm project (pip, cargo, go) will see its
+Because the sandbox is on in every project, a non-npm project (pip, cargo, go) will see its
 package downloads blocked inside the sandbox; Claude asks to run those outside it, or you add the
 registry to `sandbox.network.allowedDomains` in your settings.
 

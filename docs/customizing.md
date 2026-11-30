@@ -1,9 +1,10 @@
 # Customizing
 
-## Packs
+## Packs and updating
 
 ```bash
 ./install.sh supabase react    # the packs you want; leaving one out removes it
+git pull && ./install.sh supabase react    # update: same command, same packs
 ```
 
 - **supabase:** migration rules that load when Claude touches `*.sql` or Supabase folders, Supabase's
