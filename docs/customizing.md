@@ -56,10 +56,16 @@ Every change gets an entry in [`harness-log.md`](../harness-log.md), in this for
 
 Never delete an entry, even when its rule is removed: the record of what failed is the point.
 
+## Adding a stack
+
+The gate supports a stack through an adapter: one Bash file saying which files it owns and which of
+the project's tools to run on them. [Adapters](adapters.md) has the interface and a worked Go example.
+
 ## Making a project's gate stronger
 
 The gate uses what a project has, so the way to raise the bar for one repo is to give it better tools.
-These are ordinary project changes, made when you want them, not something the harness installs:
+These are ordinary project changes, made when you want them, not something the harness installs.
+For a TypeScript project:
 
 - **A strict `tsconfig`:** `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`,
   `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`. In an existing codebase, turn them
@@ -71,6 +77,9 @@ These are ordinary project changes, made when you want them, not something the h
 - **Tests:** Vitest or Jest, so the gate can run related tests.
 - **Mutation testing:** `@stryker-mutator/core` and the runner for your tests, so `/build-review`
   can tell the critic which bugs the tests would miss.
+
+For a Python project, a `ruff.toml` (or `[tool.ruff]` in `pyproject.toml`) with ruff installed turns on
+the Python adapter; its rules (`C901` for complexity, `PLR0913` for parameter count) carry the same limits.
 
 ## Holding everyone to the bar, not just Claude
 
@@ -113,7 +122,8 @@ harness's own scripts (the repo's [`.oxlintrc.json`](../.oxlintrc.json) uses the
 ## Smoke test in Claude Code
 
 The test suite drives the hooks with the same input Claude Code sends; this checks them inside a real
-session. After installing, open Claude Code in any TypeScript repo with a linter and tests, and:
+session. After installing, open Claude Code in a repo with an adapter's tools (a TypeScript repo with a
+linter and tests is the fullest check), and:
 
 1. Ask Claude to add a function with `console.log` (or anything your linter rejects). The edit hook
    should send the lint error straight back, and Claude should fix it before finishing.

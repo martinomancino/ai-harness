@@ -1,46 +1,51 @@
 # Checks
 
-The harness brings one check of its own, slop-check, and runs each project's own tools for the rest:
-its typecheck, its linter with its config, its test runner. [The gate](how-it-works.md#the-gate) says
-exactly when each one runs. This page covers what the harness itself decides.
+The harness brings one check of its own, slop-check, and runs each project's own tools for the rest,
+through an [adapter](adapters.md) per stack: its typecheck, its linter with its config, its test
+runner. [The gate](how-it-works.md#the-gate) says exactly when each one runs. This page covers what
+the harness itself decides.
 
 ## slop-check ([`slop-check.mjs`](../core/.claude/ai-harness/scripts/slop-check.mjs))
 
 A dependency-free script that reads the diff against the merge-base with `main` (including untracked
 files) and looks for what linters can't see, because it's about the change rather than the code.
 
+Some rules hold in any language; others catch one language's habits. Which files count as source
+and as tests, per language, is in [`languages.mjs`](../core/.claude/ai-harness/scripts/languages.mjs)
+(JavaScript/TypeScript and Python today; [adding a language](adapters.md#adding-a-stack)).
+
 **Errors** block the Stop gate. They're narrow enough to have no legitimate use in a diff:
 
-| Pattern | Message |
+| Pattern | Applies to |
 | --- | --- |
-| `it.only(`, `describe.only(` | focused test |
-| `.skip(`, `.todo(`, `xit(` | test disabled: fix the code or the test instead |
-| `eslint-disable` / `oxlint-disable` without `-- reason` | suppression without a written reason |
-| `/* eslint-disable */`, `/* oxlint-disable */` | blanket suppression for a whole file |
-| a known credential format, in **any** file (code, docs, config, SQL) | Anthropic, OpenAI, Stripe/Paddle live, AWS, GitHub, Slack, Supabase secret keys, private keys, and JWTs whose payload says `service_role` (the public anon key passes). The value is never printed |
-| a `.env` file in the change (other than `.env.example`) | |
-| `as unknown as` in source | double cast: fix the types |
+| a known credential format: Anthropic, OpenAI, Stripe/Paddle live, AWS, GitHub, Slack, Supabase secret keys, private keys, and JWTs whose payload says `service_role` (the public anon key passes). The value is never printed | **any** file: code, docs, config, SQL |
+| a `.env` file in the change (other than `.env.example`) | any |
+| focused test: `it.only(`, `describe.only(` | JS/TS tests |
+| disabled test: `.skip(`, `.todo(`, `xit(` | JS/TS tests |
+| disabled test: `@pytest.mark.skip`, `pytest.skip(` (`skipif` passes: it states a condition) | Python tests |
+| `eslint-disable` / `oxlint-disable` without `-- reason`, or for a whole file | JS/TS |
+| blanket `# noqa` or `# type: ignore` without a rule or error code | Python |
+| double cast: `as unknown as` | TS source |
 
 **Warnings** go to the reviewer. Each is a prompt to look, not a verdict:
 
-| Signal | Threshold |
-| --- | --- |
-| New class | any (functions + plain data unless it owns state with a lifecycle) |
-| Pattern-named abstraction (`*Manager`, `*Factory`, `*Helper`, `*Util`, `*Wrapper`, `*Impl`, `*Strategy`, `*Builder`, `*Adapter`, `Abstract*`, `Base*`) | any |
-| `I`-prefixed interface | any |
-| New barrel file (re-exports only) | any |
-| New tiny source file | under 15 non-blank lines |
-| Type assertions added | more than 3 in a file |
-| Defensive `?.` / `?? []` / `\|\| {}` | more than 8 in a file |
-| try/catch blocks added | more than 3 in a file |
-| `vi.mock`/`jest.mock` of our own modules | any |
-| Snapshot assertions | any |
-| TODO without an issue link; commented-out code | any |
-| Source changed with no test changes | more than 20 lines of source |
-| Diff size | more than 400 non-test lines, or more than 15 files |
-| New dependency in package.json | any |
-| Test file deleted | any |
-| Lint, type, test or formatter config, CI workflow or `.claude/` file changed | any |
+| Signal | Threshold | Applies to |
+| --- | --- | --- |
+| Pattern-named abstraction (`*Manager`, `*Factory`, `*Helper`, `*Util`, `*Wrapper`, `*Impl`, `*Strategy`, `*Builder`, `*Adapter`, `Abstract*`, `Base*`) | any | any language |
+| TODO without an issue link | any | any language |
+| Source changed with no test changes | more than 20 lines of source | any language |
+| Diff size | more than 400 non-test lines, or more than 15 files | any language |
+| New tiny source file | under 15 non-blank lines | any language |
+| Test file deleted | any | any language |
+| Lint, type, test or formatter config, CI workflow or `.claude/` file changed | any | any file |
+| Commented-out code | any | JS/TS, Python |
+| try/catch or try/except blocks added | more than 3 in a file | JS/TS, Python |
+| Expected-failure test left in (`test.fails`, `pytest.mark.xfail`) | any | JS/TS, Python |
+| New class; `I`-prefixed interface; new barrel file | any | JS/TS |
+| Type assertions added | more than 3 in a file | TS |
+| Defensive `?.` / `?? []` / `\|\| {}` | more than 8 in a file | JS/TS |
+| `vi.mock`/`jest.mock` of our own modules; snapshot assertions | any | JS/TS tests |
+| New dependency in package.json | any | Node projects |
 
 Real output on a change an agent might plausibly write:
 
@@ -71,7 +76,7 @@ fake test values. The marker is in the diff, so the reviewer sees it.
 
 ## Typecheck, lint and tests
 
-These are the project's, run on the files Claude edited:
+These are the project's, run on the files Claude edited. For the Node adapter:
 
 - **Typecheck:** the project's `tsc --noEmit -p tsconfig.json` from the nearest `tsconfig.json`,
   counting only errors in edited files. TypeScript 7's `tsc` works the same way.

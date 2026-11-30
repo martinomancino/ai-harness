@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "/bin" >> "$GITHUB_PATH" && /bin/bash --version | head -1
       - name: Syntax-check the shell scripts
-        run: for f in install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/scripts/*.sh; do bash -n "$f"; done
+        run: for f in install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/*/*.sh; do bash -n "$f"; done
       - name: Installer, slop-check and real hooks
         run: test/run.sh --gates
 
@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: 22
       - name: ShellCheck every shell script (preinstalled on the runner)
-        run: shellcheck --version | sed -n 2p && shellcheck -S warning install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/scripts/*.sh
+        run: shellcheck --version | sed -n 2p && shellcheck -S warning install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/*/*.sh
       - name: Oxlint the Node scripts with the limits the standards set (complexity 10, depth 3, 60-line functions)
         run: |
           cd test/fixture && pnpm install --silent && cd ../..

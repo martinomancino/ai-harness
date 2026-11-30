@@ -66,6 +66,7 @@ check "no @HARNESS@ placeholder is left anywhere" bash -c '! grep -rq "@HARNESS@
 check "executor's gate points at the installed hook" grep -qF "$tools/hooks/stop-verify.sh" "$claude/agents/executor.md"
 check "hooks and scripts are executable" test -x "$tools/hooks/stop-verify.sh" -a -x "$tools/scripts/mutate.sh" -a -x "$tools/scripts/db-check.sh"
 check "records where it was installed from" test "$(cat "$tools/source")" = "$here"
+check "installs the adapters, not their settings fragments" bash -c '[ -f "$0/adapters/node.sh" ] && [ -f "$0/adapters/python.sh" ] && [ -f "$0/adapters/supabase.sh" ] && ! ls "$0"/adapters/*.json >/dev/null 2>&1' "$tools"
 check "backs up your settings once" cmp -s "$work/settings.original.json" "$claude/settings.json.before-ai-harness"
 
 echo "settings merge"
@@ -81,6 +82,7 @@ check "re-run reports nothing to do" has "$out" "Everything already up to date"
 check "re-run leaves settings byte-identical" test "$before" = "$(cat "$s")"
 "$here/install.sh" react >/dev/null 2>&1
 check "dropping a pack removes its rule, script and skills" test ! -e "$claude/rules/supabase.md" -a ! -e "$tools/scripts/db-check.sh" -a ! -d "$claude/skills/supabase"
+check "and its adapter and settings" bash -c '[ ! -e "$0/adapters/supabase.sh" ] && ! grep -q "supabase db push" "$1"' "$tools" "$claude/settings.json"
 "$here/install.sh" supabase react >/dev/null 2>&1
 echo '{ broken' >"$work/bad.json"
 out=$(CLAUDE_CONFIG_DIR="$work/badhome" bash -c 'mkdir -p "$CLAUDE_CONFIG_DIR" && cp "$1" "$CLAUDE_CONFIG_DIR/settings.json" && "$2/install.sh"' _ "$work/bad.json" "$here" 2>&1); status=$?
@@ -114,7 +116,7 @@ done
 for rule in "Read(.env)" "Bash(git commit --no-verify*)" "Bash(git push --force *)"; do
   check "denies $rule" bash -c 'jq -e --arg r "$1" ".permissions.deny | index(\$r)" "$0" >/dev/null' "$s" "$rule"
 done
-check "sandbox egress is the npm registry only" test "$(jq -c '.sandbox.network.allowedDomains' "$s")" = '["registry.npmjs.org"]'
+check "sandbox egress is the installed adapters' registries only" test "$(jq -c '.sandbox.network.allowedDomains' "$s")" = '["registry.npmjs.org","pypi.org","files.pythonhosted.org"]'
 if command -v pnpm >/dev/null; then
   check "sets pnpm's 7-day cooldown machine-wide" test "$(pnpm config get minimumReleaseAge)" = 10080
 fi
@@ -190,6 +192,29 @@ check "warns on a leftover expected-failure test" has "$out" "expected-failure t
 check "--report never fails" bash -c 'cd "$0" && node "$1" --report' "$p" "$slop"
 check "paths limit the check to those files" bash -c 'cd "$0" && node "$1" --quiet src/services/stories.ts' "$p" "$slop"
 rm "$p/src/services/reportManager.ts" "$p/src/services/reportManager.test.ts"
+
+mkdir -p "$p/app"
+cat >"$p/app/orders.py" <<'EOF'
+import os  # noqa
+total = compute()  # type: ignore
+fine = 1  # noqa: E501 long URL in a fixture
+# TODO tidy this up
+EOF
+cat >"$p/app/test_orders.py" <<'EOF'
+import pytest
+@pytest.mark.skip(reason="later")
+def test_total(): ...
+@pytest.mark.skipif(True, reason="platform")
+def test_other(): ...
+EOF
+out=$(cd "$p" && node "$slop" 2>&1); status=$?
+check "python: a sloppy change fails" test "$status" -eq 1
+check "python: catches a blanket # noqa" has "$out" "app/orders.py:1  blanket \`# noqa\`"
+check "python: catches a blanket # type: ignore" has "$out" "app/orders.py:2  blanket \`# type: ignore\`"
+check "python: allows # noqa with a rule code" bash -c '! grep -q "orders.py:3" <<<"$0"' "$out"
+check "python: catches a skipped test, not skipif" bash -c 'grep -q "test_orders.py:2  test disabled (pytest skip)" <<<"$0" && ! grep -q "test_orders.py:4" <<<"$0"' "$out"
+check "universal rules apply to python too" has "$out" "app/orders.py:4  TODO without an issue link"
+rm -rf "$p/app"
 
 # Fake credentials are assembled at runtime so no key-shaped string lives in this repo.
 node -e '
@@ -283,6 +308,36 @@ gate_with_scripts vitest '{"test": "vitest run --coverage"}'
 run_gate
 check "a vitest script becomes vitest related, keeping its flags" bash -c 'grep -qx "runner=vitest" "$0" && grep -q "^args=related --run --passWithNoTests --allowOnly=false --coverage .*/src/a.ts$" "$0"' "$fake/calls.log"
 rm -f "$fake/calls.log"
+
+# Any adapter dropped into adapters/ is used: this one owns *.demo files and rejects the word "bad".
+cat >"$tools/adapters/demo.sh" <<'EOF'
+demo_owns() { case "$1" in *.demo) return 0 ;; esac; return 1; }
+demo_on_edit() { ! grep -q bad "$1" || { echo "demo: bad word in $1"; return 1; }; }
+demo_on_stop() { local root=$1 f; shift; for f in "$@"; do grep -q bad "$f" && fail "demo" "bad word in $f"; done; return 0; }
+EOF
+echo "bad" >"$fake/x.demo"
+out=$(edit_hook demo1 "$fake" "$fake/x.demo" 2>&1); status=$?
+check "a new adapter's edit check sends problems back (exit 2)" bash -c '[ "$0" -eq 2 ] && grep -q "Problems in .*x.demo (demo)" <<<"$1" && grep -q "demo: bad word" <<<"$1"' "$status" "$out"
+out=$(stop_hook demo1 "$fake" 2>&1); status=$?
+check "and its stop check blocks Claude from finishing" bash -c '[ "$0" -eq 2 ] && grep -q "## demo" <<<"$1"' "$status" "$out"
+echo "good" >"$fake/x.demo"
+check "and lets it finish once fixed" bash -c 'jq -n --arg c "$0" "{session_id: \"demo1\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$fake" "$tools"
+rm -f "$tools/adapters/demo.sh" "$fake/x.demo"
+
+# Python adapter, with a stand-in ruff in the project's .venv that rejects the word "bad".
+py="$work/pyproj"
+mkdir -p "$py/.venv/bin"
+echo "[lint]" >"$py/ruff.toml"
+printf '#!/bin/sh\n[ "$1" = format ] && exit 0\nshift; for f; do case "$f" in -*) ;; *) grep -q bad "$f" && { echo "$f:1:1: F821 bad"; exit 1; } ;; esac; done; exit 0\n' >"$py/.venv/bin/ruff"
+chmod +x "$py/.venv/bin/ruff"
+echo "x = bad" >"$py/app.py"
+out=$(edit_hook py1 "$py" "$py/app.py" 2>&1); status=$?
+check "python adapter: ruff's findings go straight back (exit 2)" bash -c '[ "$0" -eq 2 ] && grep -q "F821" <<<"$1"' "$status" "$out"
+out=$(stop_hook py1 "$py" 2>&1); status=$?
+check "python adapter: the stop gate blocks on ruff" bash -c '[ "$0" -eq 2 ] && grep -q "## lint (ruff)" <<<"$1"' "$status" "$out"
+rm "$py/ruff.toml"
+echo "x = 1" >"$py/other.py"
+check "python adapter: does nothing where ruff isn't configured" bash -c 'event() { jq -n --arg f "$1/other.py" --arg c "$1" "{session_id: \"py2\", cwd: \$c, tool_input: {file_path: \$f}}"; }; event "$0" | "$1/hooks/post-edit.sh"' "$py" "$tools"
 
 check "session state files are named after the session" test -f "$tools/state/$session.files"
 check "hooks wrote nothing into the projects" bash -c '[ -z "$(git -C "$0" status --porcelain)" ] && [ "$(ls -A "$1")" = app.py ]' "$p" "$bare"

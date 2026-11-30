@@ -10,7 +10,8 @@
 //                       commit by exiting non-zero, as linters do; its output is shown as the detail.
 //                       (Output alone doesn't count: linters print summaries on clean files.) For a
 //                       search, invert it: `! grep -n 'pattern' $PROBE_FILES`.
-//   --scope <s>         source (default) | test | all: which files count
+//   --scope <s>         source (default) | test | all: which files count (source and test files
+//                       in any language listed in languages.mjs)
 //   --commits <n>       how many recent commits to replay (default 100, merges skipped)
 //   --bad <file>        an example the check must flag (repeatable): a recorded instance of the mistake
 //   --good <file>       an example it must not flag (repeatable): correct code that looks similar
@@ -21,9 +22,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isTest, languageOf } from "./languages.mjs";
 
-const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /(^|\/)(node_modules|dist|coverage)\/|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/;
 
 // Flag name → how to store its value.
@@ -59,8 +59,8 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer
 function inScope(path, scope) {
   if (IGNORE.test(path)) return false;
   if (scope === "all") return true;
-  if (!SOURCE.test(path)) return false;
-  return scope === "test" ? TEST.test(path) : !TEST.test(path);
+  if (!languageOf(path)) return false;
+  return scope === "test" ? isTest(path) : !isTest(path);
 }
 
 // Added lines per commit: [{ sha, files: [{ path, lines: [{ n, text }] }] }]
