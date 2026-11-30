@@ -8,7 +8,7 @@
 // --base    compare the working tree (incl. untracked files) to merge-base(<ref>, HEAD).
 //           Default: origin/main, else main, else HEAD.
 // --quiet   print errors only (used by the Stop hook).
-// --report  print everything and always exit 0 (used by /staff-review).
+// --report  print everything and always exit 0 (used by /deep-review).
 // paths     only check these files (repo-relative); the Stop hook passes the files Claude edited.
 // Exit 1 when there are errors. Warnings never fail; they are prompts for a human or reviewer.
 // No dependencies. Thresholds are at the top; change them deliberately.

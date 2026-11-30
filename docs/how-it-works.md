@@ -67,7 +67,7 @@ context.
 
 Three more hooks never block. They only capture lessons for [learning](learning.md):
 `capture-lesson.sh` (`UserPromptSubmit`) saves prompts that read like corrections,
-`capture-review.sh` (`SubagentStop`) saves every staff-review result, and `lessons-reminder.sh`
+`capture-review.sh` (`SubagentStop`) saves every deep-review result, and `lessons-reminder.sh`
 (`SessionStart`) tells Claude when five or more are waiting for the current project.
 
 The hooks are written for bash 3.2 (macOS's default shell), avoid GNU-only flags, and need `jq`.
@@ -109,7 +109,7 @@ sequenceDiagram
     participant O as Orchestrator (main session)
     participant E as executor
     participant G as stop-verify
-    participant C as critic (fresh staff-reviewer)
+    participant C as critic (fresh deep-reviewer)
     O->>E: phase: tests (criteria AC1…ACn)
     E-->>O: acceptance tests as test.fails + stubs
     O->>C: are these tests the right spec?
@@ -146,7 +146,7 @@ Design choices:
   which Claude Code turns into `SubagentStop` for that agent, so it can't report back until the files
   it edited pass the gate. It has no `Agent` tool, so it can't delegate.
 - **The executor is resumed; the critic is not.** The executor keeps its context across rounds so it
-  remembers what it built. The critic is a fresh `staff-reviewer` every round, given the previous findings
+  remembers what it built. The critic is a fresh `deep-reviewer` every round, given the previous findings
   and the executor's responses: a critic that has been arguing with the same executor for rounds tends
   to drift toward agreeing.
 - **The executor may disagree.** Each finding comes back as fixed or disputed with evidence. The next

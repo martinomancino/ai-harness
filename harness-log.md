@@ -29,8 +29,8 @@ Format:
 
 ## H-2: Over-engineered diffs (single-use abstractions, pass-through layers, defensive noise)
 - Seen: 2026-11, Claude Opus 5.5. Evidence: recurring review comments.
-- Attempt 2026-11-27: standards.md simplicity rules 1–13; ESLint size limits; Knip; slop-check pattern warnings; `/staff-review` simplicity pass.
-  - Expected: `/staff-review` "Simplify" section averages fewer than 2 items per PR within a month.
+- Attempt 2026-11-27: standards.md simplicity rules 1–13; ESLint size limits; Knip; slop-check pattern warnings; `/deep-review` simplicity pass.
+  - Expected: `/deep-review` "Simplify" section averages fewer than 2 items per PR within a month.
   - Observed:
   - Status: active
 - Attempt 2026-11-29 (machine-wide): harness-owned lint limits and Knip removed with the per-project configs; the simplicity rules, slop-check warnings and the reviewer remain. Size limits now come only from each project's own lint config.
@@ -48,21 +48,21 @@ Format:
 ## H-4: Gaps the harness doesn't cover: misaligned plans, unstructured debugging, slow architectural decay, missing stack knowledge
 - Seen: 2026-11, Claude Opus 5.5. Evidence: harness review against mattpocock/skills, Supabase and Vercel skill sets.
 - Attempt 2026-11-27: vendored skills pinned in `vendor.tsv` (grill-me, diagnosing-bugs, improve-codebase-architecture, handoff; Supabase and React packs). Skipped full frameworks (Superpowers, Addy Osmani) as competing workflows.
-  - Expected: fewer "not what I meant" rewrites after `/grill-me`; bug fixes land with a red-then-green loop shown; `/staff-review` finds fewer RLS/index issues in Supabase repos.
+  - Expected: fewer "not what I meant" rewrites after `/grill-me`; bug fixes land with a red-then-green loop shown; `/deep-review` finds fewer RLS/index issues in Supabase repos.
   - Observed:
   - Status: active
 
 ## H-5: The same correction has to be given more than once; review findings are forgotten after each review
-- Seen: 2026-11, Claude Opus 5.5. Evidence: Claude Code's auto memory is machine-local, prose-only, and not loaded into subagents; `/staff-review` output was never kept.
-- Attempt 2026-11-28: hooks capture corrections (UserPromptSubmit) and staff-review findings (SubagentStop) into `.claude/lessons/` (gitignored); SessionStart reminds at 5+ items; `/harness-tune` with no argument clusters them with auto-memory feedback and PR review comments and promotes clusters seen twice or more to checks.
+- Seen: 2026-11, Claude Opus 5.5. Evidence: Claude Code's auto memory is machine-local, prose-only, and not loaded into subagents; `/deep-review` output was never kept.
+- Attempt 2026-11-28: hooks capture corrections (UserPromptSubmit) and deep-review findings (SubagentStop) into `.claude/lessons/` (gitignored); SessionStart reminds at 5+ items; `/harness-tune` with no argument clusters them with auto-memory feedback and PR review comments and promotes clusters seen twice or more to checks.
   - Expected: a correction given twice gets promoted within one harvest; repeat rate of promoted clusters drops to near zero in later reviews (check the "(recurring)" marks in reviews.md).
   - Observed:
   - Status: active
 
 ## H-6: Changes reach the user unreviewed, or the review and its fixes need manual back-and-forth
-- Seen: 2026-11, Claude Opus 5.5. Evidence: executor/critic loop used successfully in OpenCode; `/staff-review` required the user to relay findings by hand.
-- Attempt 2026-11-29: `executor` agent gated by stop-verify through a frontmatter Stop hook; `/build-review` loops it against a fresh staff-reviewer per round, with disputes, a 3-round cap and an optional 3-critic panel.
-  - Expected: most well-specified tasks approved within 2 rounds; disputes upheld twice are rare and genuinely ambiguous; `/staff-review` after a `/build-review` finds no Blockers.
+- Seen: 2026-11, Claude Opus 5.5. Evidence: executor/critic loop used successfully in OpenCode; `/deep-review` required the user to relay findings by hand.
+- Attempt 2026-11-29: `executor` agent gated by stop-verify through a frontmatter Stop hook; `/build-review` loops it against a fresh deep-reviewer per round, with disputes, a 3-round cap and an optional 3-critic panel.
+  - Expected: most well-specified tasks approved within 2 rounds; disputes upheld twice are rare and genuinely ambiguous; `/deep-review` after a `/build-review` finds no Blockers.
   - Observed:
   - Status: active
 
@@ -133,7 +133,7 @@ Format:
 
 ## H-14: One model family as both author and critic
 - Seen: 2026-11, harness audit. Evidence: executor and critic are both Claude, so shared blind spots pass review.
-- Attempt 2026-11-29: optional Codex critic in `/build-review --panel` (read-only, findings verified by a Claude critic); optional `pr-review` pack runs the staff-reviewer on every PR.
+- Attempt 2026-11-29: optional Codex critic in `/build-review --panel` (read-only, findings verified by a Claude critic); optional `pr-review` pack runs the deep-reviewer on every PR.
   - Expected: Codex findings confirmed by the Claude critic at a useful rate; drop it if most are rejected or duplicates.
   - Observed:
   - Status: active

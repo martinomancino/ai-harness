@@ -62,7 +62,7 @@ WARNINGS
 ```
 
 Modes: `--quiet` prints errors only (the Stop gate), `--report` prints everything and always exits 0
-(`/staff-review`), `--base <ref>` sets the comparison point, and file paths limit it to those files
+(`/deep-review`), `--base <ref>` sets the comparison point, and file paths limit it to those files
 (the gate passes the files Claude edited). Run it yourself from a repo root with
 `node ~/.claude/ai-harness/scripts/slop-check.mjs`.
 
@@ -152,9 +152,9 @@ Before `/harness-tune` proposes a new check, `probe.mjs` measures it on recorded
 
 ## The reviewer
 
-`/staff-review` covers what no check can, in this order: correctness, simplicity (for every new
+`/deep-review` covers what no check can, in this order: correctness, simplicity (for every new
 function, file, type or parameter: what breaks if it's inlined or deleted?), test quality, scale and
 data, and gate tampering. It's read-only, starts from a fresh context with slop-check's output as
 leads, reads its own earlier reviews of the project, and reports a verdict (ship / ship after fixes /
 rethink) with at most 15 findings, each with `file:line` and a concrete fix.
-[`staff-reviewer.md`](../core/.claude/agents/staff-reviewer.md)
+[`deep-reviewer.md`](../core/.claude/agents/deep-reviewer.md)

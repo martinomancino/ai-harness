@@ -1,6 +1,6 @@
 ---
-name: staff-reviewer
-description: Skeptical Staff-level reviewer for a finished change. Read-only. Finds correctness bugs, over-engineering and AI slop, weak tests, and scalability risks.
+name: deep-reviewer
+description: Skeptical, thorough reviewer for a finished change. Read-only. Finds correctness bugs, over-engineering and AI slop, weak tests, and scalability risks.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
 model: inherit

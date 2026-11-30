@@ -28,7 +28,7 @@ implementation can't quietly shape them.
    each marked as an expected failure (`test.fails`), plus the smallest stubs the tests need to
    compile (`throw new Error("not implemented")`). The gates pass, and a test that wouldn't actually
    fail shows up as a failure.
-2. Spawn a fresh `staff-reviewer` and ask it to review **the tests only** against the criteria:
+2. Spawn a fresh `deep-reviewer` and ask it to review **the tests only** against the criteria:
    is every criterion covered; does each test go through the public interface and assert behaviour
    the user would notice; would a plausible wrong implementation pass it; are edge cases and error
    paths there? Same output format, same severities.
@@ -50,7 +50,7 @@ Collect the deterministic signals first:
   that fails when line N changes like this") unless the critic shows it's equivalent, meaning no
   behaviour changes.
 
-Then spawn a **fresh** `staff-reviewer` subagent each round, unnamed. A new critic each round keeps
+Then spawn a **fresh** `deep-reviewer` subagent each round, unnamed. A new critic each round keeps
 it independent: a critic that has been arguing with the same executor for rounds tends to drift
 toward agreeing. Give it:
 - the task and criteria;

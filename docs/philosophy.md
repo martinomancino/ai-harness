@@ -41,7 +41,7 @@ reasoned its way into. Two things counter that:
 
 - **The Stop gate.** Claude can't end a turn while slop-check, the project's typecheck, its linter or
   the related tests fail on the files it edited. "Done" means verified, not claimed.
-- **A fresh reviewer.** `/staff-review` runs a separate, read-only subagent that never saw the
+- **A fresh reviewer.** `/deep-review` runs a separate, read-only subagent that never saw the
   reasoning behind the change. It's told the author probably over-built and under-tested, and has to
   confirm or refute that with evidence. `/build-review` goes further: the tests are agreed before the
   code exists, and a new critic reviews every round, optionally joined by Codex from another model family.

@@ -13,8 +13,8 @@ invoke it).
 
 | Skill | Trigger | What it does |
 | --- | --- | --- |
-| `staff-review` | you | Runs the read-only `staff-reviewer` subagent on the current change, with slop-check's output as leads. See [checks](checks.md#the-reviewer). |
-| `build-review` | you | Executor/critic loop, tests first: the `executor` writes acceptance tests as expected failures, a critic checks them, the executor builds; then a fresh `staff-reviewer` critiques each round with slop-check and mutation results, and the executor fixes or disputes with evidence, up to 3 rounds. `--panel` adds critics (Codex too, if installed); `--no-tests-first` for refactors. See [how it works](how-it-works.md#the-executorcritic-loop). |
+| `deep-review` | you | Runs the read-only `deep-reviewer` subagent on the current change, with slop-check's output as leads. See [checks](checks.md#the-reviewer). |
+| `build-review` | you | Executor/critic loop, tests first: the `executor` writes acceptance tests as expected failures, a critic checks them, the executor builds; then a fresh `deep-reviewer` critiques each round with slop-check and mutation results, and the executor fixes or disputes with evidence, up to 3 rounds. `--panel` adds critics (Codex too, if installed); `--no-tests-first` for refactors. See [how it works](how-it-works.md#the-executorcritic-loop). |
 | `harness-tune` | you | With no argument, harvests captured lessons and promotes recurring ones ([how](learning.md)). Otherwise proposes changes from evidence: reads the harness log first, prefers the most deterministic fix (type → lint → arch → test → heuristic → hook → prose), probes each candidate check on recorded cases and recent commits, writes the measured effect into the log, and re-checks every rule after a model switch. Applies nothing until you approve. |
 
 ### Core: [mattpocock/skills](https://github.com/mattpocock/skills), MIT
@@ -50,7 +50,7 @@ migration that creates a table, service-role key only server-side, policies test
 | Collection | Reason |
 | --- | --- |
 | Superpowers (obra) | A complete, mandatory workflow (brainstorm → worktree → detailed plan → subagent per task → TDD that deletes code written before tests). It competes with this harness's loop rather than filling a gap. |
-| Addy Osmani's agent-skills | Excellent, but 24 skills covering the whole lifecycle. Same overlap problem. Its idea of fanning out to parallel specialist reviewers is worth borrowing if `/staff-review` starts missing security issues. |
+| Addy Osmani's agent-skills | Excellent, but 24 skills covering the whole lifecycle. Same overlap problem. Its idea of fanning out to parallel specialist reviewers is worth borrowing if `/deep-review` starts missing security issues. |
 | Karpathy guidelines | Think first, simplicity, surgical changes, goal-driven execution: all already in `standards.md`. |
 | Matt Pocock's ticket flows (`triage`, `to-tickets`, `implement-spec`, `wayfinder`) | Built around team issue trackers. |
 | Vercel composition patterns | Pushes compound-component abstractions into app code, against the simplicity rules. |

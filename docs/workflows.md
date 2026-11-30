@@ -46,7 +46,7 @@ Reviewing what `/build-review` produced, in this order:
 
 Use `--panel` for slices where a mistake is expensive (auth, payments, migrations): it costs three
 to four times as much per round. Before pushing anything that didn't come through `/build-review`,
-run `/staff-review`.
+run `/deep-review`.
 
 ## Fixing a bug
 
