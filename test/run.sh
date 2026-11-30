@@ -59,9 +59,9 @@ EOF
 cp "$claude/settings.json" "$work/settings.original.json"
 out=$("$here/install.sh" supabase react 2>&1)
 check "installs the skills, next to your own" test "$(ls "$claude/skills" | wc -l | tr -d ' ')" -eq 16
-check "installs both agents and the standards" test -f "$claude/agents/executor.md" -a -f "$claude/agents/staff-reviewer.md" -a -f "$claude/rules/standards.md"
+check "installs both agents and the standards" test -f "$claude/agents/executor.md" -a -f "$claude/agents/deep-reviewer.md" -a -f "$claude/rules/standards.md"
 check "leaves your own skill and rule alone" test -f "$claude/skills/my-skill/SKILL.md" -a -f "$claude/rules/personal.md"
-check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*staff-review/|*harness-tune/|*build-review/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$claude"
+check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*deep-review/|*harness-tune/|*build-review/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$claude"
 check "no @HARNESS@ placeholder is left anywhere" bash -c '! grep -rq "@HARNESS@" "$0"' "$claude"
 check "executor's gate points at the installed hook" grep -qF "$tools/hooks/stop-verify.sh" "$claude/agents/executor.md"
 check "hooks and scripts are executable" test -x "$tools/hooks/stop-verify.sh" -a -x "$tools/scripts/mutate.sh" -a -x "$tools/scripts/db-check.sh"
@@ -108,9 +108,9 @@ check "every agent and skill has valid frontmatter with name and description" no
     if (!name || !/^description:\s*\S/m.test(m[1])) throw new Error(`missing name/description: ${f}`);
     const expected = path.basename(f) === "SKILL.md" ? path.basename(path.dirname(f)) : path.basename(f, ".md");
     if (name !== expected) throw new Error(`name ${name} != ${expected}: ${f}`);
-  }' "$claude"/agents/*.md "$claude"/skills/{staff-review,build-review,harness-tune}/SKILL.md
+  }' "$claude"/agents/*.md "$claude"/skills/{deep-review,build-review,harness-tune}/SKILL.md
 check "executor cannot spawn further agents" bash -c 'grep -E "^tools:" "$0" | grep -vq "Agent"' "$claude/agents/executor.md"
-check "critic stays read-only" grep -Eq "^disallowedTools:.*Edit.*Write" "$claude/agents/staff-reviewer.md"
+check "critic stays read-only" grep -Eq "^disallowedTools:.*Edit.*Write" "$claude/agents/deep-reviewer.md"
 check "build-review writes the tests first, as expected failures" bash -c 'grep -q "phase: tests" "$0" && grep -q "test.fails" "$0" && grep -q "phase: tests" "$1"' "$claude/skills/build-review/SKILL.md" "$claude/agents/executor.md"
 check "build-review feeds surviving mutants to the critic" grep -q "$tools/scripts/mutate.sh" "$claude/skills/build-review/SKILL.md"
 check "the Codex critic runs read-only" grep -q "codex exec --sandbox read-only" "$claude/skills/build-review/SKILL.md"
@@ -121,7 +121,7 @@ new_project "$p"
 prompt() { jq -n --arg p "$1" --arg c "$p/src" '{prompt: $p, cwd: $c}' | "$tools/hooks/capture-lesson.sh"; }
 prompt "Don't wrap every call in try/catch, I told you before"
 prompt "Thanks, looks good"
-prompt "/staff-review"
+prompt "/deep-review"
 prompt "Why did you add a factory here?
 It has one implementation."
 lessons=$(cd "$p" && bash "$tools/scripts/lessons.sh" path)
@@ -129,9 +129,9 @@ check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/l
 check "captures a correction" grep -q "try/catch" "$lessons/inbox.md"
 check "ignores a non-correction and slash commands" test "$(grep -c '^- ' "$lessons/inbox.md")" -eq 2
 check "multi-line prompt is stored on one line" grep -q "factory here? It has one" "$lessons/inbox.md"
-jq -n --arg c "$p" '{agent_type: "staff-reviewer", cwd: $c, last_assistant_message: "**Verdict:** rethink"}' | "$tools/hooks/capture-review.sh"
+jq -n --arg c "$p" '{agent_type: "deep-reviewer", cwd: $c, last_assistant_message: "**Verdict:** rethink"}' | "$tools/hooks/capture-review.sh"
 jq -n --arg c "$p" '{agent_type: "Explore", cwd: $c, last_assistant_message: "found files"}' | "$tools/hooks/capture-review.sh"
-check "captures staff-review findings with a commit" bash -c 'grep -q "Verdict:\*\* rethink" "$0" && grep -Eq "^## .* · [0-9a-f]+" "$0"' "$lessons/reviews.md"
+check "captures deep-review findings with a commit" bash -c 'grep -q "Verdict:\*\* rethink" "$0" && grep -Eq "^## .* · [0-9a-f]+" "$0"' "$lessons/reviews.md"
 check "ignores other subagents" bash -c '! grep -q "found files" "$0"' "$lessons/reviews.md"
 check "the reviewer can read its earlier reviews" bash -c 'cd "$0" && bash "$1/scripts/lessons.sh" reviews | grep -q rethink' "$p" "$tools"
 remind() { jq -n --arg c "$p" '{cwd: $c}' | "$tools/hooks/lessons-reminder.sh"; }
@@ -301,7 +301,7 @@ fi
 
 echo "uninstall"
 out=$("$here/install.sh" --uninstall 2>&1)
-check "removes skills, agents, rules and tools" test ! -e "$claude/skills/staff-review" -a ! -e "$claude/agents/executor.md" -a ! -e "$claude/rules/standards.md" -a ! -e "$tools/hooks"
+check "removes skills, agents, rules and tools" test ! -e "$claude/skills/deep-review" -a ! -e "$claude/agents/executor.md" -a ! -e "$claude/rules/standards.md" -a ! -e "$tools/hooks"
 check "keeps your own skill and rule" test -f "$claude/skills/my-skill/SKILL.md" -a -f "$claude/rules/personal.md"
 check "restores your settings exactly" bash -c 'diff <(jq -S . "$0") <(jq -S . "$1")' "$work/settings.original.json" "$s"
 check "keeps your captured lessons" test -f "$lessons/inbox.md"

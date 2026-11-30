@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SubagentStop: when the staff-reviewer finishes, append its findings to this project's reviews.md
+# SubagentStop: when the deep-reviewer finishes, append its findings to this project's reviews.md
 # in ~/.claude/ai-harness/lessons/
 # (with date and commit), so recurring findings can be spotted and promoted by /harness-tune and the
 # reviewer can see what it found before. Capture is done here, not by the reviewer, so the reviewer
@@ -8,7 +8,7 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
 input=$(cat)
-[ "$(jq -r '.agent_type // empty' <<<"$input" 2>/dev/null)" = "staff-reviewer" ] || exit 0
+[ "$(jq -r '.agent_type // empty' <<<"$input" 2>/dev/null)" = "deep-reviewer" ] || exit 0
 findings=$(jq -r '.last_assistant_message // empty' <<<"$input" 2>/dev/null)
 [ -n "$findings" ] || exit 0
 

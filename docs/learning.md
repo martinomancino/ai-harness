@@ -7,7 +7,7 @@ The model doesn't change. What changes is the harness around it. "Learning" here
 flowchart LR
     subgraph capture["Capture (automatic)"]
         C1["Your corrections<br/>UserPromptSubmit hook"]
-        C2["/staff-review findings<br/>SubagentStop hook"]
+        C2["/deep-review findings<br/>SubagentStop hook"]
         C3["Claude Code auto memory<br/>feedback notes"]
         C4["PR review comments<br/>via gh"]
     end
@@ -25,7 +25,7 @@ flowchart LR
 | Source | How it's captured | Where it goes |
 | --- | --- | --- |
 | Corrections you type ("don't…", "stop…", "I told you…", "why did you…", "too complex") | `capture-lesson.sh` on every prompt. Broad pattern: a false positive costs one line of triage, a missed correction costs a repeat | `inbox.md` |
-| `/staff-review` results | `capture-review.sh` when the `staff-reviewer` subagent finishes, with date and commit. The reviewer itself stays read-only | `reviews.md` |
+| `/deep-review` results | `capture-review.sh` when the `deep-reviewer` subagent finishes, with date and commit. The reviewer itself stays read-only | `reviews.md` |
 | Things you ask Claude to remember | Claude Code's own [auto memory](https://code.claude.com/docs/en/memory), on by default | `~/.claude/projects/<project>/memory/` |
 | Human or bot review comments on GitHub PRs | read by `/harness-tune` with `gh` at harvest time | not stored |
 

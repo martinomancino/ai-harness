@@ -21,7 +21,7 @@ flowchart LR
     H1 --> E
     E -- "tries to finish" --> H2{"Stop gate, on files Claude edited<br/>slop-check · types · lint · related tests"}
     H2 -- fail --> E
-    H2 -- pass --> R["/staff-review<br/>fresh, skeptical reviewer"]
+    H2 -- pass --> R["/deep-review<br/>fresh, skeptical reviewer"]
     R -. "corrections and findings" .-> L["/harness-tune<br/>recurring mistakes become checks"]
 ```
 
@@ -40,7 +40,7 @@ flowchart LR
   barrel files, defensive noise and untested changes. [All checks](docs/checks.md)
 - **Supply-chain safety, machine-wide.** Every package install asks first, pnpm refuses versions
   younger than 7 days, sandboxed commands can only reach the npm registry, and `.env` files can't be read.
-- **A reviewer that didn't write the code.** `/staff-review` runs a read-only subagent with fresh context,
+- **A reviewer that didn't write the code.** `/deep-review` runs a read-only subagent with fresh context,
   told to assume the change is over-built and to prove it either way.
 - **An executor/critic loop, tests first.** `/build-review <task>` has an executor write the acceptance
   tests as expected failures, a critic check them against the criteria, then the executor build the
@@ -85,7 +85,7 @@ Claude is held to slop-check, the standards and the reviewer. [What runs where](
 | Before a non-trivial change | `/plan <task>` (Claude Code's plan mode: edits are blocked by the tool) |
 | A well-specified change you want built and reviewed hands-off | `/build-review <task + acceptance criteria>`; `--panel` for more critics, `--no-tests-first` for pure refactors |
 | Something's broken | "debug this": no theories until a command reproduces the bug |
-| Before pushing | `/staff-review`, then `/simplify` to apply cleanups |
+| Before pushing | `/deep-review`, then `/simplify` to apply cleanups |
 | UI change | `/web-design-guidelines <files>`; `webapp-testing` checks it in a browser |
 | Session getting long | `/handoff`, then start fresh |
 | Monthly | `/improve-codebase-architecture`, then `/harness-tune "monthly"` |
@@ -113,8 +113,8 @@ vendor.tsv                      third-party skills: repo, path, pinned commit
 scripts/vendor-skills.sh        fetches them (install.sh runs it when needed)
 core/.claude/                   mirrors ~/.claude
   rules/standards.md              universal standards
-  agents/                         staff-reviewer (critic), executor
-  skills/                         staff-review, build-review, harness-tune
+  agents/                         deep-reviewer (critic), executor
+  skills/                         deep-review, build-review, harness-tune
   settings.json                   permissions, sandbox and hooks, merged into yours
   ai-harness/hooks/               post-edit, stop-verify, lesson capture
   ai-harness/scripts/             slop-check, mutation testing, rule probe, lessons

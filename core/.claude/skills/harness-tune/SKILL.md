@@ -1,6 +1,6 @@
 ---
 name: harness-tune
-description: Turn recurring mistakes into harness changes. With no argument, harvests captured lessons (your corrections, staff-review findings, auto memory feedback, PR review comments) and promotes the recurring ones to checks. With an argument, investigates one problem or a model switch.
+description: Turn recurring mistakes into harness changes. With no argument, harvests captured lessons (your corrections, deep-review findings, auto memory feedback, PR review comments) and promotes the recurring ones to checks. With an argument, investigates one problem or a model switch.
 disable-model-invocation: true
 argument-hint: "[nothing to harvest lessons | what went wrong | 'model changed to <name>']"
 ---
@@ -26,7 +26,7 @@ If the trigger is empty or "harvest", collect lessons from every source that exi
 
 - `inbox.md` there: prompts the capture hook flagged as corrections. Many are false positives
   ("don't worry about it"); drop those.
-- `reviews.md` there: every staff-review result, with date and commit.
+- `reviews.md` there: every deep-review result, with date and commit.
 - Your auto memory: the `feedback` notes in this project's memory directory (its MEMORY.md index is
   already in your context; read the topic files it points to).
 - PR review comments, if `gh` works and the repo has a GitHub remote: for the last 10 merged PRs,

@@ -1,8 +1,8 @@
 ---
-name: staff-review
-description: Fresh-context Staff-level review of the current change for correctness, over-engineering and AI slop, test quality, and scalability. Run before pushing.
+name: deep-review
+description: Fresh-context deep review of the current change for correctness, over-engineering and AI slop, test quality, and scalability. Run before pushing.
 context: fork
-agent: staff-reviewer
+agent: deep-reviewer
 disable-model-invocation: true
 argument-hint: "[focus, e.g. 'the webhook handler']"
 allowed-tools: Bash(node @HARNESS@/scripts/slop-check.mjs *) Bash(bash @HARNESS@/scripts/lessons.sh *) Bash(pnpm test *) Bash(pnpm exec vitest *)
