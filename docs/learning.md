@@ -22,13 +22,15 @@ flowchart LR
 
 | Source | How it's captured | Where it goes |
 | --- | --- | --- |
-| Corrections you type ("don't…", "stop…", "I told you…", "why did you…", "too complex") | `capture-lesson.sh` on every prompt. Broad pattern: a false positive costs one line of triage, a missed correction costs a repeat | `.claude/lessons/inbox.md` |
-| `/staff-review` results | `capture-review.sh` when the `staff-reviewer` subagent finishes, with date and commit. The reviewer itself stays read-only | `.claude/lessons/reviews.md` |
+| Corrections you type ("don't…", "stop…", "I told you…", "why did you…", "too complex") | `capture-lesson.sh` on every prompt. Broad pattern: a false positive costs one line of triage, a missed correction costs a repeat | `inbox.md` |
+| `/staff-review` results | `capture-review.sh` when the `staff-reviewer` subagent finishes, with date and commit. The reviewer itself stays read-only | `reviews.md` |
 | Things you ask Claude to remember | Claude Code's own [auto memory](https://code.claude.com/docs/en/memory), on by default | `~/.claude/projects/<project>/memory/` |
 | Human or bot review comments on GitHub PRs | read by `/harness-tune` with `gh` at harvest time | not stored |
 
-`.claude/lessons/` is gitignored by the installer: raw prompts can contain pasted secrets or private
-notes. What gets committed is the result of promotion (the new check and its log entry), not the raw material.
+Lessons are kept per project but outside it, in `~/.claude/ai-harness/lessons/<project>-<hash>/`
+(`bash ~/.claude/ai-harness/scripts/lessons.sh path` prints the folder for the current repo). Raw
+prompts can contain pasted secrets or private notes, so they never sit in a repo. What gets committed
+is the result of promotion (a check and its log entry), not the raw material.
 
 The reviewer reads its own past reviews before each run and marks findings it has reported before as
 **(recurring)**, which makes them easy to spot at harvest time.
@@ -58,7 +60,7 @@ Claude Code's auto memory is good at capturing, and the harness reads it. On its
 for this purpose:
 
 - it's **prose**, loaded as context, so it's followed most of the time rather than every time;
-- it's **machine-local**: not shared across machines, with cloud sessions, or between projects;
+- it's **per project**, so a mistake you correct in five repos is five separate notes;
 - it's **not loaded into subagents**, so the reviewer never sees it;
 - it **grows**: only the first 200 lines of its index load each session, and older lessons fall off.
 
@@ -66,9 +68,16 @@ The harness keeps auto memory as one input and moves anything that recurs to a r
 
 ## Lessons that apply everywhere
 
-If a cluster is stack-neutral (say, the agent keeps writing pass-through services), `/harness-tune`
-flags the fix for the canonical harness repo: `standards.md`, slop-check or the Oxlint template. Make
-the change there and re-install, and every project gets it, not just the one where it was noticed.
+`/harness-tune` decides where each fix belongs:
+
+- **This project** (its domain, layout or libraries): a type, a rule in the project's own lint config,
+  a test, or a line in its CLAUDE.md. An ordinary change to the project's code, reviewed by you.
+- **Every project** (say, the agent keeps writing pass-through services): `standards.md`, slop-check
+  or a hook, in the harness source repo (`~/.claude/ai-harness/source` records where it is). Make the
+  change there and re-run `install.sh`, and every project gets it.
+
+Because lessons from all projects sit side by side, harvest can also notice a mistake recurring
+across repos, which is the strongest case for a harness-wide rule.
 
 ## Limits
 

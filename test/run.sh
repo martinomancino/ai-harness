@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Self-test for the harness. Runs the installer in every mode against a throwaway ~/.claude and a
-# small TypeScript fixture, then checks that the gates pass clean code and block sloppy code.
+# Self-test for the harness. Installs it into a throwaway home, then runs its hooks against a small
+# TypeScript project (test/fixture) and checks they pass clean work, block sloppy work, use only the
+# project's own tools, and write nothing into the project.
 #
-#   test/run.sh           installer + slop-check tests (fast, no npm install)
-#   test/run.sh --gates   also installs the fixture's dev dependencies and runs the real hooks
+#   test/run.sh           installer, settings merge, lesson capture, slop-check (fast, no npm install)
+#   test/run.sh --gates   also installs the fixture's dev dependencies and runs the real gate
 #
-# Needs git, node, jq; --gates also needs pnpm and network access. Bash 3.2-compatible.
+# Needs git, node, jq, perl; --gates also needs pnpm and network access. Bash 3.2-compatible.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,7 +14,10 @@ gates=false
 [ "${1:-}" = "--gates" ] && gates=true
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export CLAUDE_CONFIG_DIR="$work/home/.claude"
+real_home=$HOME
+export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config"
+unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR
+claude="$HOME/.claude" tools="$HOME/.claude/ai-harness"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 
 passed=0 failed=0
@@ -29,128 +33,113 @@ new_project() { # dir -> fresh git repo holding the fixture
   git -C "$1" add -A
   git -C "$1" commit -qm fixture
 }
+# Hook input as Claude Code sends it.
+event() { # session cwd [file]
+  jq -n --arg s "$1" --arg c "$2" --arg f "${3:-}" '{session_id: $s, cwd: $c, stop_hook_active: false, tool_input: {file_path: $f}}'
+}
+edit_hook() { event "$1" "$2" "$3" | "$tools/hooks/post-edit.sh"; } # session cwd file
+stop_hook() { event "$1" "$2" | "$tools/hooks/stop-verify.sh"; }   # session cwd
 
-echo "machine install (--user)"
-mkdir -p "$CLAUDE_CONFIG_DIR/skills/my-skill" "$CLAUDE_CONFIG_DIR/rules"
-echo own >"$CLAUDE_CONFIG_DIR/skills/my-skill/SKILL.md"
-echo own >"$CLAUDE_CONFIG_DIR/rules/personal.md"
-out=$("$here/install.sh" --user supabase react 2>&1)
-check "installs 15 skills next to your own" test "$(ls "$CLAUDE_CONFIG_DIR/skills" | wc -l | tr -d ' ')" = 16
-check "installs the executor and the reviewer agents" test -f "$CLAUDE_CONFIG_DIR/agents/executor.md" -a -f "$CLAUDE_CONFIG_DIR/agents/staff-reviewer.md"
-check "installs standards and reviewer" test -f "$CLAUDE_CONFIG_DIR/rules/standards.md" -a -f "$CLAUDE_CONFIG_DIR/agents/staff-reviewer.md"
-check "leaves your own skill and rule alone" test -f "$CLAUDE_CONFIG_DIR/skills/my-skill/SKILL.md" -a -f "$CLAUDE_CONFIG_DIR/rules/personal.md"
-check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*staff-review/|*harness-tune/|*build-review/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$CLAUDE_CONFIG_DIR"
-out=$("$here/install.sh" --user supabase react 2>&1)
+echo "install"
+mkdir -p "$claude/skills/my-skill" "$claude/rules"
+echo own >"$claude/skills/my-skill/SKILL.md"
+echo own >"$claude/rules/personal.md"
+cat >"$claude/settings.json" <<'EOF'
+{
+  "model": "opus",
+  "permissions": { "allow": ["Bash(ls *)", "Bash(pnpm test *)"] },
+  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "my-own-hook.sh" }] }] }
+}
+EOF
+cp "$claude/settings.json" "$work/settings.original.json"
+out=$("$here/install.sh" supabase react 2>&1)
+check "installs the skills, next to your own" test "$(ls "$claude/skills" | wc -l | tr -d ' ')" -eq 16
+check "installs both agents and the standards" test -f "$claude/agents/executor.md" -a -f "$claude/agents/staff-reviewer.md" -a -f "$claude/rules/standards.md"
+check "leaves your own skill and rule alone" test -f "$claude/skills/my-skill/SKILL.md" -a -f "$claude/rules/personal.md"
+check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*staff-review/|*harness-tune/|*build-review/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$claude"
+check "no @HARNESS@ placeholder is left anywhere" bash -c '! grep -rq "@HARNESS@" "$0"' "$claude"
+check "executor's gate points at the installed hook" grep -qF "$tools/hooks/stop-verify.sh" "$claude/agents/executor.md"
+check "hooks and scripts are executable" test -x "$tools/hooks/stop-verify.sh" -a -x "$tools/scripts/mutate.sh" -a -x "$tools/scripts/db-check.sh"
+check "records where it was installed from" test "$(cat "$tools/source")" = "$here"
+check "backs up your settings once" cmp -s "$work/settings.original.json" "$claude/settings.json.before-ai-harness"
+
+echo "settings merge"
+s="$claude/settings.json"
+check "keeps your own settings" bash -c 'jq -e ".model == \"opus\" and (.permissions.allow | index(\"Bash(ls *)\"))" "$0"' "$s"
+check "keeps your own hooks" bash -c 'jq -e "[.hooks.Stop[].hooks[].command] | index(\"my-own-hook.sh\")" "$0"' "$s"
+check "adds the harness gate" bash -c 'jq -e --arg c "\"$1/hooks/stop-verify.sh\"" "[.hooks.Stop[].hooks[].command] | index(\$c)" "$0"' "$s" "$tools"
+check "adds every harness hook event" bash -c 'jq -e "[\"PostToolUse\",\"Stop\",\"UserPromptSubmit\",\"SubagentStop\",\"SessionStart\"] - (.hooks | keys) == []" "$0"' "$s"
+check "doesn't duplicate a rule you already had" test "$(jq '[.permissions.allow[] | select(. == "Bash(pnpm test *)")] | length' "$s")" -eq 1
+before=$(cat "$s")
+out=$("$here/install.sh" supabase react 2>&1)
 check "re-run reports nothing to do" has "$out" "Everything already up to date"
-out=$("$here/install.sh" --user supabase 2>&1)
-check "dropping a pack removes its skills" test ! -d "$CLAUDE_CONFIG_DIR/skills/webapp-testing"
-"$here/install.sh" --user supabase react >/dev/null 2>&1
+check "re-run leaves settings byte-identical" test "$before" = "$(cat "$s")"
+"$here/install.sh" react >/dev/null 2>&1
+check "dropping a pack removes its rule, script and skills" test ! -e "$claude/rules/supabase.md" -a ! -e "$tools/scripts/db-check.sh" -a ! -d "$claude/skills/supabase"
+"$here/install.sh" supabase react >/dev/null 2>&1
+echo '{ broken' >"$work/bad.json"
+out=$(CLAUDE_CONFIG_DIR="$work/badhome" bash -c 'mkdir -p "$CLAUDE_CONFIG_DIR" && cp "$1" "$CLAUDE_CONFIG_DIR/settings.json" && "$2/install.sh"' _ "$work/bad.json" "$here" 2>&1); status=$?
+check "refuses to touch an invalid settings.json" bash -c '[ "$0" -ne 0 ] && grep -q "not valid JSON" <<<"$1" && cmp -s "$2" "$3"' "$status" "$out" "$work/bad.json" "$work/badhome/settings.json"
+
+echo "permissions and supply chain"
+for rule in "Bash(npm *)" "Bash(npx *)" "Bash(pnpm add *)" "Bash(pnpm dlx *)" "Bash(git push *)" "Bash(codex exec *)" "Edit(package.json)" "Edit(/$tools/**)"; do
+  check "asks before $rule" bash -c 'jq -e --arg r "$1" ".permissions.ask | index(\$r)" "$0" >/dev/null' "$s" "$rule"
+done
+for rule in "Read(.env)" "Bash(git commit --no-verify*)" "Bash(git push --force *)"; do
+  check "denies $rule" bash -c 'jq -e --arg r "$1" ".permissions.deny | index(\$r)" "$0" >/dev/null' "$s" "$rule"
+done
+check "sandbox egress is the npm registry only" test "$(jq -c '.sandbox.network.allowedDomains' "$s")" = '["registry.npmjs.org"]'
+if command -v pnpm >/dev/null; then
+  check "sets pnpm's 7-day cooldown machine-wide" test "$(pnpm config get minimumReleaseAge)" = 10080
+fi
 
 echo "agent and skill definitions"
 check "every agent and skill has valid frontmatter with name and description" node -e '
   const fs = require("fs"), path = require("path");
-  const files = process.argv.slice(1);
-  for (const f of files) {
+  for (const f of process.argv.slice(1)) {
     const m = /^---\n([\s\S]*?)\n---\n/.exec(fs.readFileSync(f, "utf8"));
-    if (!m) throw new Error("no frontmatter: " + f);
-    const fm = m[1];
-    if (!/^name: \S+/m.test(fm) || !/^description: \S/m.test(fm)) throw new Error("missing name/description: " + f);
-    const name = /^name: (\S+)/m.exec(fm)[1];
-    const expected = f.endsWith("SKILL.md") ? path.basename(path.dirname(f)) : path.basename(f, ".md");
+    if (!m) throw new Error(`no frontmatter: ${f}`);
+    const name = /^name:\s*(\S+)/m.exec(m[1])?.[1];
+    if (!name || !/^description:\s*\S/m.test(m[1])) throw new Error(`missing name/description: ${f}`);
+    const expected = path.basename(f) === "SKILL.md" ? path.basename(path.dirname(f)) : path.basename(f, ".md");
     if (name !== expected) throw new Error(`name ${name} != ${expected}: ${f}`);
-  }' "$here"/core/.claude/agents/*.md "$here"/core/.claude/skills/*/SKILL.md
-check "executor cannot finish without passing stop-verify" bash -c 'grep -A4 "^  Stop:" "$0" | grep -q "stop-verify.sh"' "$here/core/.claude/agents/executor.md"
-check "executor cannot spawn further agents" bash -c 'grep -E "^tools:" "$0" | grep -vq "Agent"' "$here/core/.claude/agents/executor.md"
-check "build-review writes the tests first, as expected failures" bash -c 'grep -q "phase: tests" "$0" && grep -q "test.fails" "$0" && grep -q "phase: tests" "$1"' "$here/core/.claude/skills/build-review/SKILL.md" "$here/core/.claude/agents/executor.md"
-check "build-review feeds surviving mutants to the critic" grep -q "scripts/mutate.sh" "$here/core/.claude/skills/build-review/SKILL.md"
-check "the Codex critic runs read-only" grep -q "codex exec --sandbox read-only" "$here/core/.claude/skills/build-review/SKILL.md"
-check "critic stays read-only" bash -c 'grep -E "^disallowedTools:.*Edit.*Write" "$0" >/dev/null' "$here/core/.claude/agents/staff-reviewer.md"
-
-echo "project install"
-p="$work/project"
-new_project "$p"
-echo "# my notes" >"$p/CLAUDE.md"
-git -C "$p" add -A && git -C "$p" commit -qm notes
-out=$("$here/install.sh" "$p" supabase react 2>&1)
-check "full install ships skills into the repo" test -d "$p/.claude/skills/grill-me"
-check "hooks are executable" test -x "$p/.claude/hooks/stop-verify.sh" -a -x "$p/.claude/hooks/post-edit.sh"
-check "existing CLAUDE.md is kept" test "$(cat "$p/CLAUDE.md")" = "# my notes"
-check "package.json gets the harness scripts" bash -c 'grep -q "\"verify\"" "$0/package.json"' "$p"
-check "warns that standards would load twice" has "$out" "standards load twice"
-out=$("$here/install.sh" "$p" --lean supabase react 2>&1)
-check "--lean removes shared skills, agent and standards" test ! -e "$p/.claude/skills" -a ! -e "$p/.claude/agents" -a ! -e "$p/.claude/rules/standards.md"
-check "--lean keeps hooks and pack rules" test -x "$p/.claude/hooks/stop-verify.sh" -a -f "$p/.claude/rules/supabase.md"
-out=$("$here/install.sh" "$p" bogus 2>&1)
-check "rejects an unknown pack" has "$out" "unknown pack"
-p3="$work/project3"
-new_project "$p3"
-"$here/install.sh" "$p3" --lean pr-review >/dev/null 2>&1
-check "--lean with pr-review keeps the reviewer and standards for CI" test -f "$p3/.claude/agents/staff-reviewer.md" -a -f "$p3/.claude/rules/standards.md" -a ! -e "$p3/.claude/agents/executor.md" -a ! -e "$p3/.claude/skills"
-check "pr-review workflow is pinned and skips fork PRs" bash -c 'grep -Eq "claude-code-action@[0-9a-f]{40}" "$0" && grep -q "head.repo.full_name == github.repository" "$0"' "$p3/.github/workflows/claude-review.yml"
-check "lefthook gets a prepare script once it's a dependency" test "$(jq -r .scripts.prepare "$p3/package.json")" = "lefthook install"
-p4="$work/project4"
-new_project "$p4"
-jq 'del(.devDependencies.lefthook)' "$p4/package.json" >"$p4/p.json" && mv "$p4/p.json" "$p4/package.json"
-out=$("$here/install.sh" "$p4" --lean 2>&1)
-check "no prepare script without lefthook (it would break installs)" test "$(jq -r '.scripts.prepare // "none"' "$p4/package.json")" = none
-check "tells you how to set up git hooks" has "$out" "lefthook install"
-check "ships mutation testing and git hooks config" test -f "$p4/stryker.config.json" -a -f "$p4/lefthook.yml" -a -f "$p4/scripts/mutate.sh"
-check "gitignores mutation reports" bash -c 'grep -qxF "reports/mutation/" "$0/.gitignore" && grep -qxF ".stryker-tmp/" "$0/.gitignore"' "$p4"
-
-echo "supply chain and permissions"
-settings="$p/.claude/settings.json"
-for rule in "Bash(npm *)" "Bash(npx *)" "Bash(pnpm install *)" "Bash(pnpm i *)" "Bash(pnpm dlx *)" "Bash(git -C * push *)"; do
-  check "asks before $rule" bash -c 'jq -e --arg r "$1" ".permissions.ask | index(\$r)" "$0" >/dev/null' "$settings" "$rule"
-done
-for rule in "Bash(git commit --no-verify*)" "Bash(git commit -n *)" "Bash(git push --no-verify*)"; do
-  check "denies $rule" bash -c 'jq -e --arg r "$1" ".permissions.deny | index(\$r)" "$0" >/dev/null' "$settings" "$rule"
-done
-check "asks before each Codex run (it sends code to OpenAI)" bash -c 'jq -e ".permissions.ask | index(\"Bash(codex exec *)\")" "$0" >/dev/null' "$settings"
-check "sandbox egress is the npm registry only" test "$(jq -c '.sandbox.network.allowedDomains' "$settings")" = '["registry.npmjs.org"]'
-check "installer adds a 7-day package cooldown" grep -qx 'minimumReleaseAge: 10080' "$p/pnpm-workspace.yaml"
-check "cooldown is added only once" test "$(grep -c '^minimumReleaseAge:' "$p/pnpm-workspace.yaml")" -eq 1
-p2="$work/project2"
-new_project "$p2"
-printf 'packages:\n  - "apps/*"\n' >"$p2/pnpm-workspace.yaml"
-"$here/install.sh" "$p2" --lean >/dev/null 2>&1
-check "cooldown is appended to an existing workspace file" bash -c 'grep -q "apps/\*" "$0" && grep -qx "minimumReleaseAge: 10080" "$0"' "$p2/pnpm-workspace.yaml"
-check "supabase pack ships migration lint, config and CI" test -f "$p/scripts/db-check.sh" -a -f "$p/.squawk.toml" -a -f "$p/.github/workflows/db-check.yml"
-check "supabase pack adds the db:check script" bash -c 'jq -e ".scripts[\"db:check\"] | test(\"squawk\")" "$0/package.json" >/dev/null' "$p"
-check "core ships Dependabot with a cooldown" bash -c 'grep -q "default-days: 7" "$0/.github/dependabot.yml"' "$p"
-check "CI pins every action to a commit SHA" bash -c '! grep -hE "^\s*-?\s*uses:" "$0"/.github/workflows/*.yml | grep -vE "@[0-9a-f]{40}( |$)"' "$p"
+  }' "$claude"/agents/*.md "$claude"/skills/{staff-review,build-review,harness-tune}/SKILL.md
+check "executor cannot spawn further agents" bash -c 'grep -E "^tools:" "$0" | grep -vq "Agent"' "$claude/agents/executor.md"
+check "critic stays read-only" grep -Eq "^disallowedTools:.*Edit.*Write" "$claude/agents/staff-reviewer.md"
+check "build-review writes the tests first, as expected failures" bash -c 'grep -q "phase: tests" "$0" && grep -q "test.fails" "$0" && grep -q "phase: tests" "$1"' "$claude/skills/build-review/SKILL.md" "$claude/agents/executor.md"
+check "build-review feeds surviving mutants to the critic" grep -q "$tools/scripts/mutate.sh" "$claude/skills/build-review/SKILL.md"
+check "the Codex critic runs read-only" grep -q "codex exec --sandbox read-only" "$claude/skills/build-review/SKILL.md"
 
 echo "learning loop"
-check "installer gitignores .claude/lessons/" bash -c 'grep -qxF ".claude/lessons/" "$0/.gitignore"' "$p"
-"$here/install.sh" "$p" --lean supabase react >/dev/null 2>&1
-check "gitignore line is added only once" test "$(grep -cxF '.claude/lessons/' "$p/.gitignore")" -eq 1
-export CLAUDE_PROJECT_DIR="$p"
-inbox="$p/.claude/lessons/inbox.md" reviews="$p/.claude/lessons/reviews.md"
-prompt() { jq -n --arg p "$1" '{prompt: $p}' | "$p/.claude/hooks/capture-lesson.sh"; }
+p="$work/project"
+new_project "$p"
+prompt() { jq -n --arg p "$1" --arg c "$p/src" '{prompt: $p, cwd: $c}' | "$tools/hooks/capture-lesson.sh"; }
 prompt "Don't wrap every call in try/catch, I told you before"
 prompt "Thanks, looks good"
 prompt "/staff-review"
 prompt "Why did you add a factory here?
 It has one implementation."
-check "captures a correction" grep -q "try/catch" "$inbox"
-check "ignores a non-correction and slash commands" test "$(grep -c '^- ' "$inbox")" -eq 2
-check "multi-line prompt is stored on one line" grep -q "factory here? It has one" "$inbox"
-jq -n '{agent_type: "staff-reviewer", last_assistant_message: "**Verdict:** rethink"}' | "$p/.claude/hooks/capture-review.sh"
-jq -n '{agent_type: "Explore", last_assistant_message: "found files"}' | "$p/.claude/hooks/capture-review.sh"
-check "captures staff-review findings with a commit" bash -c 'grep -q "Verdict:\*\* rethink" "$0" && grep -Eq "^## .* · [0-9a-f]+" "$0"' "$reviews"
-check "ignores other subagents" bash -c '! grep -q "found files" "$0"' "$reviews"
-out=$(echo '{}' | "$p/.claude/hooks/lessons-reminder.sh")
-check "reminder stays silent below 5 lessons" test -z "$out"
+lessons=$(cd "$p" && bash "$tools/scripts/lessons.sh" path)
+check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/lessons/project-*) [ "$(cat "$0/project")" = "$2" ];; *) exit 1;; esac' "$lessons" "$tools" "$p"
+check "captures a correction" grep -q "try/catch" "$lessons/inbox.md"
+check "ignores a non-correction and slash commands" test "$(grep -c '^- ' "$lessons/inbox.md")" -eq 2
+check "multi-line prompt is stored on one line" grep -q "factory here? It has one" "$lessons/inbox.md"
+jq -n --arg c "$p" '{agent_type: "staff-reviewer", cwd: $c, last_assistant_message: "**Verdict:** rethink"}' | "$tools/hooks/capture-review.sh"
+jq -n --arg c "$p" '{agent_type: "Explore", cwd: $c, last_assistant_message: "found files"}' | "$tools/hooks/capture-review.sh"
+check "captures staff-review findings with a commit" bash -c 'grep -q "Verdict:\*\* rethink" "$0" && grep -Eq "^## .* · [0-9a-f]+" "$0"' "$lessons/reviews.md"
+check "ignores other subagents" bash -c '! grep -q "found files" "$0"' "$lessons/reviews.md"
+check "the reviewer can read its earlier reviews" bash -c 'cd "$0" && bash "$1/scripts/lessons.sh" reviews | grep -q rethink' "$p" "$tools"
+remind() { jq -n --arg c "$p" '{cwd: $c}' | "$tools/hooks/lessons-reminder.sh"; }
+check "reminder stays silent below 5 lessons" test -z "$(remind)"
 for i in 1 2; do prompt "never use barrel files ($i)"; done
-out=$(echo '{}' | "$p/.claude/hooks/lessons-reminder.sh")
-check "reminder speaks at 5 lessons" has "$out" "5 unprocessed lessons"
-check "lessons don't show up in git status" bash -c 'cd "$0" && ! git status --porcelain | grep -q lessons' "$p"
-unset CLAUDE_PROJECT_DIR
+check "reminder speaks at 5 lessons" has "$(remind)" "5 unprocessed lessons"
+check "another project's lessons are kept apart" bash -c 'mkdir -p "$0/other" && git -C "$0/other" init -q && jq -n --arg c "$0/other" "{prompt: \"stop doing that\", cwd: \$c}" | "$1/hooks/capture-lesson.sh" && [ "$(ls "$1/lessons" | wc -l | tr -d " ")" -eq 2 ]' "$work" "$tools"
 
 echo "slop-check"
-git -C "$p" add -A && git -C "$p" commit -qm harness
-check "clean tree passes" bash -c 'cd "$0" && node scripts/slop-check.mjs --quiet' "$p"
+slop="$tools/scripts/slop-check.mjs"
+check "clean tree passes" bash -c 'cd "$0" && node "$1" --quiet' "$p" "$slop"
 mkdir -p "$work/nogit"
-check "outside a git repo it exits cleanly" bash -c 'cd "$0" && node "$1" --quiet' "$work/nogit" "$p/scripts/slop-check.mjs"
+check "outside a git repo it exits cleanly" bash -c 'cd "$0" && node "$1" --quiet' "$work/nogit" "$slop"
 cat >"$p/src/services/reportManager.ts" <<'EOF'
 export class ReportManager {
   run(): number {
@@ -165,15 +154,15 @@ it.only("runs", () => {});
 it.skip("later", () => {});
 it.fails("not built yet", () => {});
 EOF
-out=$(cd "$p" && node scripts/slop-check.mjs 2>&1); status=$?
+out=$(cd "$p" && node "$slop" 2>&1); status=$?
 check "sloppy change fails" test "$status" -eq 1
 check "catches .only" has "$out" "focused test"
 check "catches .skip" has "$out" "test disabled"
 check "catches eslint-disable without a reason" has "$out" "without \`-- reason\`"
 check "warns on a pattern-named class" has "$out" "pattern-name abstraction"
 check "warns on a leftover expected-failure test" has "$out" "expected-failure test (.fails)"
-out=$(cd "$p" && node scripts/slop-check.mjs --report 2>&1); status=$?
-check "--report never fails" test "$status" -eq 0
+check "--report never fails" bash -c 'cd "$0" && node "$1" --report' "$p" "$slop"
+check "paths limit the check to those files" bash -c 'cd "$0" && node "$1" --quiet src/services/stories.ts' "$p" "$slop"
 rm "$p/src/services/reportManager.ts" "$p/src/services/reportManager.test.ts"
 
 # Fake credentials are assembled at runtime so no key-shaped string lives in this repo.
@@ -191,7 +180,7 @@ node -e '
   fs.writeFileSync(process.argv[1] + "/.env.local", "X=1\n");
 ' "$p"
 git -C "$p" add -f .env.local
-out=$(cd "$p" && node scripts/slop-check.mjs 2>&1); status=$?
+out=$(cd "$p" && node "$slop" 2>&1); status=$?
 check "a committed key fails the check" test "$status" -eq 1
 check "catches an Anthropic key in code" has "$out" "lib-config.ts:1  possible Anthropic API key"
 check "catches a Supabase service-role JWT" has "$out" "lib-config.ts:3  possible Supabase service-role JWT"
@@ -203,49 +192,84 @@ check "never prints the secret itself" bash -c '! grep -Eq "A{20}|Z{16}" <<<"$0"
 git -C "$p" rm -q --cached .env.local
 rm "$p/src/lib-config.ts" "$p/NOTES.md" "$p/.env.local"
 
+echo "hooks without project tools"
+bare="$work/bare"
+mkdir -p "$bare"
+echo "print('hi')" >"$bare/app.py"
+check "edit hook is a no-op where the project has no tools" bash -c 'event() { jq -n --arg f "$1/app.py" --arg c "$1" "{session_id: \"bare\", cwd: \$c, tool_input: {file_path: \$f}}"; }; event "$0" | "$1/hooks/post-edit.sh"' "$bare" "$tools"
+check "stop gate passes outside git with nothing to run" bash -c 'jq -n --arg c "$0" "{session_id: \"bare\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$bare" "$tools"
+check "stop gate does nothing when Claude edited nothing" bash -c 'jq -n --arg c "$0" "{session_id: \"fresh\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
+check "hooks wrote nothing into the projects" bash -c '[ -z "$(git -C "$0" status --porcelain)" ] && [ "$(ls -A "$1")" = app.py ]' "$p" "$bare"
+
 if $gates; then
-  echo "gates (real hooks, real tools)"
-  (cd "$p" && pnpm install --silent >/dev/null 2>&1) || fail "pnpm install"
-  export CLAUDE_PROJECT_DIR="$p"
-  check "pnpm verify passes on clean code" bash -c 'cd "$0" && pnpm -s verify' "$p"
+  echo "gates (real hooks, the project's own tools)"
+  (cd "$p" && HOME="$real_home" pnpm install --silent >/dev/null 2>&1) || fail "pnpm install"
+
   printf 'export async function loadAll(ids: string[], get: (id: string) => Promise<number>): Promise<number[]> {\n  const out: number[] = [];\n  for (const id of ids) out.push(await get(id));\n  return out;\n}\n' >"$p/src/services/load.ts"
-  out=$(printf '{"tool_input":{"file_path":"%s"}}' "$p/src/services/load.ts" | "$p/.claude/hooks/post-edit.sh" 2>&1); status=$?
-  check "post-edit hook sends lint errors back (exit 2)" test "$status" -eq 2
-  check "post-edit names the rule" has "$out" "no-await-in-loop"
-  out=$(echo '{"stop_hook_active":false}' | "$p/.claude/hooks/stop-verify.sh" 2>&1); status=$?
-  check "stop hook blocks a failing change (exit 2)" test "$status" -eq 2
+  out=$(edit_hook s1 "$p" "$p/src/services/load.ts" 2>&1); status=$?
+  check "edit hook sends the project linter's errors back (exit 2)" test "$status" -eq 2
+  check "names the rule from the project's own config" has "$out" "no-await-in-loop"
+  out=$(stop_hook s1 "$p" 2>&1); status=$?
+  check "stop gate blocks a failing edit (exit 2)" test "$status" -eq 2
   rm "$p/src/services/load.ts"
-  out=$(echo '{"stop_hook_active":false}' | "$p/.claude/hooks/stop-verify.sh" 2>&1); status=$?
-  check "stop hook lets a clean tree finish" test "$status" -eq 0
+  check "stop gate passes once the file is gone" bash -c 'jq -n --arg c "$0" "{session_id: \"s1\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
+
+  printf 'export const  messy = {a:1}\n' >"$p/src/services/fmt.ts"
+  edit_hook s2 "$p" "$p/src/services/fmt.ts" >/dev/null 2>&1
+  check "edit hook formats with the project's prettier" grep -qx 'export const messy = { a: 1 };' "$p/src/services/fmt.ts"
+  rm "$p/src/services/fmt.ts"
+
+  # Your own broken work, which Claude didn't touch, must not block Claude.
+  printf 'export const broken: number = "nope";\n' >"$p/src/services/mine.ts"
+  printf 'export function double(n: number): number {\n  return n * 2;\n}\n' >"$p/src/services/double.ts"
+  edit_hook s3 "$p" "$p/src/services/double.ts" >/dev/null 2>&1
+  out=$(stop_hook s3 "$p" 2>&1); status=$?
+  check "type errors in files Claude didn't edit don't block" test "$status" -eq 0
+  printf 'export function double(n: number): number {\n  return String(n);\n}\n' >"$p/src/services/double.ts"
+  out=$(stop_hook s3 "$p" 2>&1); status=$?
+  check "a type error in an edited file blocks" bash -c '[ "$0" -eq 2 ] && grep -q "double.ts" <<<"$1" && ! grep -q "mine.ts" <<<"$1"' "$status" "$out"
+  rm "$p/src/services/mine.ts" "$p/src/services/double.ts"
+
+  # Related tests: break the code a test covers.
+  cp "$p/src/services/stories.ts" "$work/stories.ts"
+  sed -i.bak 's/listStoriesByOwner(userId, 20)/[]/' "$p/src/services/stories.ts" && rm -f "$p/src/services/stories.ts.bak"
+  edit_hook s4 "$p" "$p/src/services/stories.ts" >/dev/null 2>&1
+  out=$(stop_hook s4 "$p" 2>&1); status=$?
+  check "related tests that fail block (vitest)" bash -c '[ "$0" -eq 2 ] && grep -q "## tests (vitest)" <<<"$1"' "$status" "$out"
+  cp "$work/stories.ts" "$p/src/services/stories.ts"
+  check "fixing it lets Claude finish" bash -c 'jq -n --arg c "$0" "{session_id: \"s4\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
 
   mkdir -p "$p/supabase/migrations"
   mig="$p/supabase/migrations/20261129000000_stories_owner.sql"
   printf 'CREATE INDEX stories_owner_idx ON stories (owner_id);\nALTER TABLE stories RENAME COLUMN title TO name;\n' >"$mig"
-  out=$(echo '{"stop_hook_active":false}' | "$p/.claude/hooks/stop-verify.sh" 2>&1); status=$?
-  check "stop hook blocks a dangerous migration (exit 2)" test "$status" -eq 2
+  edit_hook s5 "$p" "$mig" >/dev/null 2>&1
+  out=$(stop_hook s5 "$p" 2>&1); status=$?
+  check "stop gate blocks a dangerous migration (exit 2)" test "$status" -eq 2
   check "names the migration problems" bash -c 'grep -q "## database" <<<"$0" && grep -q "renaming-column" <<<"$0" && grep -q "require-concurrent-index-creation" <<<"$0"' "$out"
   printf "SET lock_timeout = '5s';\nSET statement_timeout = '60s';\nCREATE INDEX CONCURRENTLY stories_owner_idx ON stories (owner_id);\n" >"$mig"
-  out=$(echo '{"stop_hook_active":false}' | "$p/.claude/hooks/stop-verify.sh" 2>&1); status=$?
-  check "stop hook accepts a safe migration" test "$status" -eq 0
+  out=$(stop_hook s5 "$p" 2>&1); status=$?
+  check "stop gate accepts a safe migration" test "$status" -eq 0
   rm -rf "$p/supabase"
 
   printf '\nexport function isAdult(age: number): boolean {\n  return age >= 18;\n}\n' >>"$p/src/services/stories.ts"
-  out=$(cd "$p" && bash scripts/mutate.sh 2>&1); status=$?
+  out=$(cd "$p" && bash "$tools/scripts/mutate.sh" 2>&1); status=$?
   check "mutation testing runs on the changed file only" has "$out" "1 file(s): src/services/stories.ts"
   check "lists the bugs the tests would miss" bash -c 'grep -q "Bugs these tests would miss" <<<"$0" && grep -q "stories.ts:.*age >= 18" <<<"$0"' "$out"
   check "mutation testing is report-only by default" test "$status" -eq 0
-  (cd "$p" && bash scripts/mutate.sh --fail-under 90 >/dev/null 2>&1); status=$?
+  (cd "$p" && bash "$tools/scripts/mutate.sh" --fail-under 90 >/dev/null 2>&1); status=$?
   check "--fail-under turns a low score into a failure" test "$status" -eq 1
   git -C "$p" checkout -q src/services/stories.ts
+  check "the gate left nothing behind in the project" bash -c '[ -z "$(git -C "$0" status --porcelain --ignored | grep -Ev "node_modules|pnpm-lock.yaml")" ]' "$p"
+fi
 
-  (cd "$p" && pnpm exec lefthook install >/dev/null 2>&1)
-  printf 'export function f(): void {\n  console.log(1);\n}\n' >"$p/src/services/f.ts"
-  git -C "$p" add src/services/f.ts
-  (cd "$p" && git -c user.name=t -c user.email=t@t commit -qm bad >/dev/null 2>&1); status=$?
-  check "git pre-commit hook blocks a lint error outside Claude" test "$status" -ne 0
-  printf 'export function f(): number {\n  return 1;\n}\n' >"$p/src/services/f.ts"
-  git -C "$p" add src/services/f.ts
-  check "git pre-commit hook lets clean code through" bash -c 'cd "$0" && git -c user.name=t -c user.email=t@t commit -qm good' "$p"
+echo "uninstall"
+out=$("$here/install.sh" --uninstall 2>&1)
+check "removes skills, agents, rules and tools" test ! -e "$claude/skills/staff-review" -a ! -e "$claude/agents/executor.md" -a ! -e "$claude/rules/standards.md" -a ! -e "$tools/hooks"
+check "keeps your own skill and rule" test -f "$claude/skills/my-skill/SKILL.md" -a -f "$claude/rules/personal.md"
+check "restores your settings exactly" bash -c 'diff <(jq -S . "$0") <(jq -S . "$1")' "$work/settings.original.json" "$s"
+check "keeps your captured lessons" test -f "$lessons/inbox.md"
+if command -v pnpm >/dev/null; then
+  check "removes the pnpm cooldown it set" bash -c 'v=$(pnpm config get minimumReleaseAge); [ -z "$v" ] || [ "$v" = undefined ]'
 fi
 
 echo

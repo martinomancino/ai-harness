@@ -17,7 +17,7 @@ invoke it).
 | `build-review` | you | Executor/critic loop, tests first: the `executor` writes acceptance tests as expected failures, a critic checks them, the executor builds; then a fresh `staff-reviewer` critiques each round with slop-check and mutation results, and the executor fixes or disputes with evidence, up to 3 rounds. `--panel` adds critics (Codex too, if installed); `--no-tests-first` for refactors. See [how it works](how-it-works.md#the-executorcritic-loop). |
 | `harness-tune` | you | With no argument, harvests captured lessons and promotes recurring ones ([how](learning.md)). Otherwise proposes harness changes from evidence: reads the harness log first, prefers the most deterministic fix (type → lint → arch → test → heuristic → hook → prose), writes the expected effect for each change, and re-checks every rule after a model switch. Applies nothing until you approve. |
 
-### Core (every project): [mattpocock/skills](https://github.com/mattpocock/skills), MIT
+### Core: [mattpocock/skills](https://github.com/mattpocock/skills), MIT
 
 | Skill | Trigger | Why it's here |
 | --- | --- | --- |
@@ -64,6 +64,6 @@ git diff vendor.tsv                 # which commits moved
 diff -r <old> vendor/               # read what changed: these are instructions your agent follows
 ```
 
-Keep what you trust (or revert `vendor.tsv` lines you don't), add a [harness-log](../core/.claude/harness-log.md)
-entry, commit, and re-run the installs. Without `--latest`, the script restores exactly the pinned versions.
+Keep what you trust (or revert `vendor.tsv` lines you don't), add a [harness-log](../harness-log.md)
+entry, commit, and re-run `./install.sh`. Without `--latest`, the script restores exactly the pinned versions.
 To add a skill, add a line to `vendor.tsv` (skill, destination `core` or `packs/<name>`, repo, path, commit).

@@ -10,7 +10,7 @@ it isn't, something fails. So every rule climbs a ladder, and stops at the first
 **type → lint rule → architecture rule → test → diff heuristic → hook → one line of prose**
 
 "Never use `any`" doesn't need a sentence in a prompt; it's the `typescript/no-explicit-any` lint rule.
-"Business logic doesn't import the HTTP layer" is a dependency-cruiser rule. Prose is for what no tool
+"Business logic doesn't import the HTTP layer" is an architecture rule. Prose is for what no tool
 can judge: whether an abstraction earns its place, whether a test would catch a real bug. When a
 prose rule becomes checkable, the prose is deleted.
 
@@ -46,8 +46,9 @@ reasoned its way into. Two things counter that:
 ## 4. The agent can't lower the bar
 
 When a check fails, the cheapest fix is sometimes to weaken the check: skip the test, add an
-`eslint-disable` or `oxlint-disable`, loosen `tsconfig`. So edits to any gate config need your approval, and slop-check
-fails the gate on new `.skip`/`.only`, suppressions without a written reason, and double casts.
+`eslint-disable` or `oxlint-disable`, loosen `tsconfig`. So in every project, edits to lint, type and
+test configs need your approval, and slop-check fails the gate on new `.skip`/`.only`, suppressions
+without a written reason, and double casts.
 
 ## 5. Remember why
 
@@ -71,9 +72,14 @@ which one runs. So this harness takes individual skills that fill a specific gap
 exact upstream commit, reads them before adopting them, and fetches them from their authors rather
 than copying them in. Updating means reading the diff of instructions your agent will follow.
 
-## 7. One setup, everywhere
+## 7. One setup, everywhere, nothing in the project
 
-The same standards, hooks and reviewer run in every project. What varies lives in thin, explicit
-layers: a short per-project `CLAUDE.md` for layout and gotchas, and stack packs whose rules load only
-when matching files are touched. A project can override a standard in its own `CLAUDE.md`; it can't
-quietly drift from the rest.
+The harness is installed once, into `~/.claude`, and works in every repo you open: no files to add,
+no configs to keep in sync, nothing in `git status`. It checks Claude's work with the tools each
+project already has (its tsc, its linter and config, its test runner) rather than imposing its own, so
+it never argues with a project's choices and never needs setting up. What varies lives in thin
+layers: the project's own `CLAUDE.md` if it has one, and stack packs whose rules load only when
+matching files are touched.
+
+The trade-off is deliberate. The harness raises the bar for Claude's work; it doesn't replace a
+project's CI, branch protection or git hooks, which are what hold everyone else to a bar.

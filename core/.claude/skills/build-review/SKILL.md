@@ -44,9 +44,9 @@ what it asserts. It can't finish until the project's checks pass.
 ## 3. Critique
 
 Collect the deterministic signals first:
-- `node scripts/slop-check.mjs --report` (skip if the script isn't there);
-- `bash scripts/mutate.sh` (skip if the script isn't there): it plants small bugs in the changed
-  source files and lists the ones no test caught. A surviving mutant is a Should fix ("add a test
+- `node @HARNESS@/scripts/slop-check.mjs --report`, from the repository root;
+- `bash @HARNESS@/scripts/mutate.sh`: it plants small bugs in the changed source files and lists the
+  ones no test caught. It skips itself when the project has no Stryker; say so in the report. A surviving mutant is a Should fix ("add a test
   that fails when line N changes like this") unless the critic shows it's equivalent, meaning no
   behaviour changes.
 

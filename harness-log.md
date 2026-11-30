@@ -1,8 +1,8 @@
 # Harness log
 
 Why each rule, hook, and threshold in this harness exists, and whether it worked.
-Not loaded into every session. Read it (or run `/harness-tune`) when changing the harness or
-switching model. One entry per problem; append new attempts under the same problem.
+Kept in the source repository, not installed. Read it (or run `/harness-tune`) when changing the
+harness or switching model. One entry per problem; append new attempts under the same problem.
 Never delete an entry, even when its rule is removed: the record of what failed is the point.
 
 Format:
@@ -22,11 +22,19 @@ Format:
   - Expected: no session ends with a red `pnpm verify`; CI failures from agent PRs drop to near zero.
   - Observed:
   - Status: active
+- Attempt 2026-11-29 (machine-wide): the gate checks only files Claude edited this session, with the project's own tsc, linter and vitest/jest; type errors count only in edited files.
+  - Expected: Claude never finishes with a type, lint or related-test failure in a file it touched; your own uncommitted work and existing errors elsewhere never block it.
+  - Observed:
+  - Status: active (previous attempt: revised)
 
 ## H-2: Over-engineered diffs (single-use abstractions, pass-through layers, defensive noise)
 - Seen: 2026-11, Claude Opus 5.5. Evidence: recurring review comments.
 - Attempt 2026-11-27: standards.md simplicity rules 1–13; ESLint size limits; Knip; slop-check pattern warnings; `/staff-review` simplicity pass.
   - Expected: `/staff-review` "Simplify" section averages fewer than 2 items per PR within a month.
+  - Observed:
+  - Status: active
+- Attempt 2026-11-29 (machine-wide): harness-owned lint limits and Knip removed with the per-project configs; the simplicity rules, slop-check warnings and the reviewer remain. Size limits now come only from each project's own lint config.
+  - Expected: Simplify findings don't rise in projects that have no size limits; if they do, add limits to those projects' configs (a project change, via /harness-tune).
   - Observed:
   - Status: active
 
@@ -64,11 +72,19 @@ Format:
   - Expected: no dependency enters a project without an approval prompt; no install of a version younger than 7 days.
   - Observed:
   - Status: active
+- Attempt 2026-11-29 (machine-wide): cooldown moved to pnpm's global config (set by the installer); install ask rules and sandbox egress moved to user settings.
+  - Expected: same as before, in every project, with nothing in the repo.
+  - Observed:
+  - Status: active
 
 ## H-8: Credentials committed by the agent (pasted to make an example run, or `git add -A` on an env file)
 - Seen: general failure mode of coding agents; nothing in the harness checked written secrets.
 - Attempt 2026-11-29: slop-check errors on known key formats in any file, service-role JWTs (decoded) and env files; Betterleaks on PR commits in CI; push protection recommended.
   - Expected: zero real credentials reach a remote; false positives on fake test values handled with the visible allow marker.
+  - Observed:
+  - Status: active
+- Attempt 2026-11-29 (machine-wide): Betterleaks CI step removed with project CI; slop-check's secret rules still run on every edited file.
+  - Expected: no credentials in commits Claude prepares; turn on GitHub push protection to cover the rest.
   - Observed:
   - Status: active
 
@@ -78,6 +94,10 @@ Format:
   - Expected: no locking or breaking migration and no RLS-off table reaches main.
   - Observed:
   - Status: active
+- Attempt 2026-11-29 (machine-wide): db-check installed in ~/.claude by the Supabase pack, using the project's or a global squawk; CI workflow removed.
+  - Expected: Claude can't finish with a locking or breaking migration it wrote.
+  - Observed:
+  - Status: active
 
 ## H-10: Toolchain drift (ESLint 9 end-of-life; TypeScript 7 released)
 - Seen: 2026-11, harness audit.
@@ -85,6 +105,8 @@ Format:
   - Expected: Stop gate at least as strict with faster runs; drift caught by Dependabot PRs rather than audits.
   - Observed:
   - Status: active
+- Attempt 2026-11-29 (machine-wide): the harness no longer chooses project tools; it uses whatever each project declares.
+  - Status: removed
 
 ## H-11: Tests written after the code fit the code, not the requirement
 - Seen: 2026-11, harness audit. Evidence: `/build-review` let the executor write code and tests together; the critic only saw both at once.
@@ -106,10 +128,21 @@ Format:
   - Expected: nothing reaches main without the gates, whoever wrote it.
   - Observed:
   - Status: active
+- Attempt 2026-11-29 (machine-wide): lefthook removed with the per-project layer, at the user's request (the harness must not install anything into projects).
+  - Status: removed. Commits outside Claude are again unchecked unless a project sets up its own git hooks and CI.
 
 ## H-14: One model family as both author and critic
 - Seen: 2026-11, harness audit. Evidence: executor and critic are both Claude, so shared blind spots pass review.
 - Attempt 2026-11-29: optional Codex critic in `/build-review --panel` (read-only, findings verified by a Claude critic); optional `pr-review` pack runs the staff-reviewer on every PR.
   - Expected: Codex findings confirmed by the Claude critic at a useful rate; drop it if most are rejected or duplicates.
+  - Observed:
+  - Status: active
+- Attempt 2026-11-29 (machine-wide): the pr-review pack was removed with the per-project layer; the Codex critic in /build-review --panel stays.
+  - Status: revised
+
+## H-15: The harness required setup in every project
+- Seen: 2026-11-29, Martino. Evidence: expected the harness to improve AI development in any project without installing into it.
+- Attempt 2026-11-29 (machine-wide): everything installs into ~/.claude; hooks use each project's own tools; lessons and state live in ~/.claude/ai-harness; settings are merged into user settings and recorded for clean removal.
+  - Expected: opening any repo gives the gate, reviewer, loop and learning with zero project files; `git status` stays clean after a session.
   - Observed:
   - Status: active

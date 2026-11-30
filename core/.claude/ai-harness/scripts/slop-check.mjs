@@ -2,12 +2,14 @@
 // slop-check: cheap, deterministic heuristics on the *diff* for things linters miss —
 // disabled tests, unexplained suppressions, needless indirection, defensive noise, untested changes.
 //
-//   node scripts/slop-check.mjs [--base <ref>] [--quiet] [--report]
+//   node ~/.claude/ai-harness/scripts/slop-check.mjs [--base <ref>] [--quiet] [--report] [paths...]
 //
+// Run from the repository root.
 // --base    compare the working tree (incl. untracked files) to merge-base(<ref>, HEAD).
 //           Default: origin/main, else main, else HEAD.
 // --quiet   print errors only (used by the Stop hook).
 // --report  print everything and always exit 0 (used by /staff-review).
+// paths     only check these files (repo-relative); the Stop hook passes the files Claude edited.
 // Exit 1 when there are errors. Warnings never fail; they are prompts for a human or reviewer.
 // No dependencies. Thresholds are at the top; change them deliberately.
 import { execFileSync } from "node:child_process";
@@ -17,8 +19,8 @@ const LIMITS = { addedLines: 400, changedFiles: 15, tinyFile: 15, casts: 3, defe
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /^(dist\/|coverage\/|supabase\/migrations\/)|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json)$/;
-const GATE_CONFIGS = /^(eslint\.config\.\w+|\.oxlintrc\.json|\.squawk\.toml|pnpm-workspace\.yaml|\.github\/dependabot\.yml|lefthook\.ya?ml|stryker\.config\.\w+|scripts\/(db-check|mutate)\.sh|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
-const HARNESS_LOG = ".claude/harness-log.md";
+// Files that decide what counts as passing. Changing one needs a human to look.
+const GATE_CONFIGS = /(^|\/)(eslint\.config\.\w+|\.eslintrc(\.\w+)?|\.oxlintrc\.json|oxlint\.config\.\w+|biome\.jsonc?|\.prettierrc(\.\w+)?|prettier\.config\.\w+|tsconfig[\w.]*\.json|(vitest|jest|vite)\.config\.\w+|knip\.jsonc?|\.dependency-cruiser\.c?js|\.squawk\.toml|stryker\.config\.\w+|lefthook\.ya?ml|\.husky\/.*|pnpm-workspace\.yaml|\.npmrc|ruff\.toml|\.github\/workflows\/.*|\.github\/dependabot\.yml|\.claude\/settings(\.local)?\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
 
 // Line rules run on every added line. scope: "src" (non-test), "test", or "any".
 const LINE_RULES = [
@@ -52,7 +54,7 @@ const SECRET_RULES = [
   { name: "private key", re: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/ },
 ];
 const JWT = /eyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g;
-const SECRET_SKIP = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|^scripts\/slop-check\.mjs$/;
+const SECRET_SKIP = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|slop-check\.mjs)$/;
 const ENV_FILE = /(^|\/)\.env(\.[\w-]+)?$/;
 
 function jwtRole(payload) {
@@ -90,11 +92,12 @@ function checkSecrets(path, f, out) {
 }
 
 function parseArgs(argv) {
-  const args = { base: null, quiet: false, report: false };
+  const args = { base: null, quiet: false, report: false, paths: [] };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--base") args.base = argv[++i];
     else if (argv[i] === "--quiet") args.quiet = true;
     else if (argv[i] === "--report") args.report = true;
+    else args.paths.push(argv[i].replace(/^\.\//, ""));
   }
   return args;
 }
@@ -197,7 +200,7 @@ function checkFile(path, f, out) {
   if (f.status === "D" && scope === "test") out.push({ level: "warn", where: path, msg: "test file deleted — confirm the behaviour it covered is gone or covered elsewhere" });
   if (GATE_CONFIGS.test(path)) {
     // One warning per skill folder, not per file inside it.
-    const where = /^\.claude\/skills\/[^/]+/.exec(path)?.[0] ?? path;
+    const where = /^(.*\/)?\.claude\/skills\/[^/]+/.exec(path)?.[0] ?? path;
     if (!out.some((f) => f.where === where)) out.push({ level: "warn", where, msg: "quality-gate config changed — needs explicit human sign-off" });
   }
 }
@@ -237,18 +240,16 @@ function main() {
     process.exit(0);
   }
   const base = resolveBase(args.base);
-  const all = collectChanges(base?.sha);
+  const changes = collectChanges(base?.sha);
+  const all = args.paths.length ? new Map([...changes].filter(([p]) => args.paths.includes(p))) : changes;
   const findings = [];
   for (const [path, f] of all) checkSecrets(path, f, findings);
   const files = new Map([...all].filter(([p]) => !IGNORE.test(p)));
   for (const [path, f] of files) {
-    if (SOURCE.test(path) && path !== "scripts/slop-check.mjs") checkLines(path, f, findings);
+    if (SOURCE.test(path) && !path.endsWith("slop-check.mjs")) checkLines(path, f, findings);
     checkFile(path, f, findings);
   }
-  checkDependencies(base?.sha, findings);
-  if ([...files.keys()].some((p) => GATE_CONFIGS.test(p)) && !files.has(HARNESS_LOG)) {
-    findings.push({ level: "warn", where: HARNESS_LOG, msg: "harness changed without a log entry (problem, change, expected effect)" });
-  }
+  if (!args.paths.length || args.paths.includes("package.json")) checkDependencies(base?.sha, findings);
   checkDiffShape(files, findings);
 
   const errors = findings.filter((f) => f.level === "error");

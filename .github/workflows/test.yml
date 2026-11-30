@@ -1,4 +1,4 @@
-# Tests the harness itself (core/.github/workflows/verify.yml is the template installed into projects).
+# Tests the harness itself: installer, hooks and scripts, on Linux and on macOS's bash 3.2.
 name: test
 on:
   pull_request:
@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "/bin" >> "$GITHUB_PATH" && /bin/bash --version | head -1
       - name: Syntax-check the shell scripts
-        run: for f in install.sh scripts/*.sh test/*.sh core/.claude/hooks/*.sh packs/*/scripts/*.sh; do bash -n "$f"; done
+        run: for f in install.sh scripts/*.sh test/*.sh core/.claude/ai-harness/*/*.sh packs/*/.claude/ai-harness/scripts/*.sh; do bash -n "$f"; done
       - name: Installer, slop-check and real hooks
         run: test/run.sh --gates
 
@@ -53,4 +53,4 @@ jobs:
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: false
-          inputs: .github core/.github packs
+          inputs: .github

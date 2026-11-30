@@ -1,53 +1,26 @@
 # Customizing
 
-## Setting up a project
+## Packs
 
-1. `./install.sh <project> --lean [packs]` (or without `--lean` for repos used from the web).
-2. Add the dev dependencies it prints:
-   ```bash
-   pnpm add -D oxlint oxlint-tsgolint prettier knip dependency-cruiser vitest @types/node \
-     @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6 \
-     @stryker-mutator/core @stryker-mutator/vitest-runner lefthook
-   pnpm add -D squawk-cli   # Supabase pack only
-   pnpm pkg set scripts.prepare="lefthook install" && pnpm exec lefthook install   # git hooks
-   ```
-   Re-running the installer later adds the `prepare` script for you once lefthook is a dependency.
-   `tsc` is TypeScript 7; tools that need the compiler API get TypeScript 6 (see [checks](checks.md#typescript-tsconfigbasejson)).
-   The 7-day cooldown is already active, so pnpm picks the newest version of each that's at least a week old.
-3. Fill in `CLAUDE.md`: what the product is, what must never break, how to run it, which folders map to
-   entry points, domain logic, data access and external clients. Delete empty sections.
-4. In `.dependency-cruiser.cjs`, change the folder paths to the project's real ones. Keep the shape:
-   few layers, one direction, one module per external system.
-5. Set the entry file in `knip.json`. Make `tsconfig.json` extend `tsconfig.base.json` and set `"types"` (e.g. `["node"]`).
-6. Run `pnpm verify` and get it green on the existing code **before** relying on the hooks. Otherwise
-   every session starts by failing on code nobody touched. Fix what's quick, and baseline the rest
-   with an explicit ignore you can remove later.
+```bash
+./install.sh supabase react    # the packs you want; leaving one out removes it
+```
 
-The hooks and CI only call these `package.json` scripts, which the installer adds if missing:
-`typecheck`, `lint`, `format`, `format:check`, `test`, `test:related`, `arch`, `deadcode`, `slop`,
-`mutate`, `verify`. What's behind each name is yours to change.
+- **supabase:** migration rules that load when Claude touches `*.sql` or Supabase folders, Supabase's
+  official Postgres skills, and the migration check in the gate.
+- **react:** a rule that loads for `*.tsx`/`*.jsx` (verify UI changes in a browser, derive values
+  instead of syncing state with effects, reuse the design system), Vercel's React skills and
+  Anthropic's browser-testing skill.
 
-## Other stacks
-
-The standards, skills, reviewer and harness log are language-neutral. The checks aren't: Oxlint,
-Knip, dependency-cruiser and slop-check's patterns are JS/TS. For another stack, keep the script names
-and put that stack's tools behind them (`typecheck` → `mypy`, `lint` → `ruff`, `arch` →
-`import-linter`, and so on). The Stop hook only looks at TypeScript files today; widen the extension
-pattern near the top of `stop-verify.sh` to match.
-
-## Frontends
-
-Keep Oxlint and Knip, and enable Oxlint's `react` plugin in `.oxlintrc.json` (it includes the hooks rules).
-Rewrite the dependency-cruiser layers for the UI, e.g. components can't import the database client and
-only `src/data/` can. Install the
-`react` pack: its rule asks Claude to check UI changes in a browser before calling them done.
+Packs are rules and skills only; none of them writes into projects.
 
 ## Writing a pack
 
-A pack is a folder under `packs/` that mirrors a project's layout:
+A pack is a folder under `packs/` that mirrors `~/.claude`:
 
 ```text
-packs/<name>/.claude/rules/<name>.md     path-scoped rule (paths: frontmatter)
+packs/<name>/.claude/rules/<name>.md              path-scoped rule (paths: frontmatter)
+packs/<name>/.claude/ai-harness/scripts/...       optional script the gate or a skill calls
 ```
 
 Plus, optionally, lines in `vendor.tsv` with destination `packs/<name>` for third-party skills.
@@ -58,79 +31,79 @@ load when Claude touches matching files, so they cost nothing elsewhere.
 
 Don't do it mid-feature. Run `/harness-tune "<what's wrong>"`: it reads the harness log, checks whether
 the problem was tried before, proposes the most deterministic fix, writes the expected effect, and
-waits for your approval. Changes to `standards.md` affect every project, so make them in this repo and
-re-install everywhere rather than editing one project's copy (the installer would overwrite it).
+waits for your approval.
+
+Harness changes go in this repo, then `./install.sh` again. `~/.claude` is a build output: an edit made
+there directly is overwritten on the next install, and editing the installed harness asks first for
+that reason. slop-check's thresholds are at the top of
+[`slop-check.mjs`](../core/.claude/ai-harness/scripts/slop-check.mjs).
 
 Per-project exceptions go in that project's `CLAUDE.md`, which wins over the standards.
 
 ## The harness log
 
-Each project's `.claude/harness-log.md` starts with seed entries for the problems the harness was built
-around. Add an entry whenever you change a rule:
+Every change gets an entry in [`harness-log.md`](../harness-log.md), in this format:
 
 ```markdown
 ## H-5: <the problem, as observed behaviour>
-- Seen: <date>, <model>, <repo>. Evidence: <PR / review finding>
-- Attempt <date>: <what changed, in which files>
+- Seen: <date>, <model>, <repo>. Evidence: <PR / review finding / session>
+- Attempt <date>: <what changed, which files>
   - Expected: <observable effect, and how you'll check it>
   - Observed: <filled in later>
   - Status: active | revised | removed
 ```
 
-Never delete an entry, even when its rule goes: the record of what didn't work is the point. After
-switching model, run `/harness-tune "model changed to <name>"` to re-check each active entry.
+Never delete an entry, even when its rule is removed: the record of what failed is the point.
 
-## Security settings to turn on in GitHub
+## Making a project's gate stronger
 
-The harness can't change repository settings. For each repo, turn on:
+The gate uses what a project has, so the way to raise the bar for one repo is to give it better tools.
+These are ordinary project changes, made when you want them, not something the harness installs:
 
-- **Branch protection** on `main`: require PRs and the `gates` and `zizmor (workflow security)` checks.
-  This is what makes the bar unskippable: git hooks can be bypassed locally, CI on a protected branch
-  can't. With the GitHub CLI, as a ruleset:
-  ```bash
-  gh api -X POST "repos/{owner}/{repo}/rulesets" --input - <<'JSON'
-  {
-    "name": "main", "target": "branch", "enforcement": "active",
-    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-    "rules": [
-      { "type": "deletion" },
-      { "type": "non_fast_forward" },
-      { "type": "pull_request", "parameters": {
-          "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": true,
-          "require_code_owner_review": false, "require_last_push_approval": false,
-          "required_review_thread_resolution": true } },
-      { "type": "required_status_checks", "parameters": {
-          "strict_required_status_checks_policy": true,
-          "required_status_checks": [ { "context": "gates" }, { "context": "zizmor (workflow security)" } ] } }
-    ]
-  }
-  JSON
-  ```
-  `required_review_thread_resolution` means every inline comment, including the PR reviewer's, has to
-  be resolved before merging. Zero required approvals suits a solo repo; raise it for a team. Private
-  repos need a paid GitHub plan for rulesets.
-- **Secret scanning push protection**, where your plan offers it: it rejects pushes containing known
-  secrets on GitHub's side, which no local hook can guarantee.
-- **Dependabot alerts** (security updates aren't subject to the cooldown).
+- **A strict `tsconfig`:** `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`,
+  `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`. In an existing codebase, turn them
+  on one at a time; the gate only counts errors in files Claude edits, so new code meets the bar while
+  old errors wait.
+- **A linter with size limits:** Oxlint type-aware (`oxlint` + `oxlint-tsgolint`) with `complexity`,
+  `max-depth`, `max-params`, `max-lines-per-function`, `no-floating-promises` and `no-explicit-any`
+  turns several simplicity rules into checks.
+- **Tests:** Vitest or Jest, so the gate can run related tests.
+- **Mutation testing:** `@stryker-mutator/core` and the runner for your tests, so `/build-review`
+  can tell the critic which bugs the tests would miss.
+
+## Holding everyone to the bar, not just Claude
+
+The harness checks Claude's work. Commits made outside Claude, by you or by anyone else, are only
+held to a bar by the project's own git hooks and CI. For repos that matter (production, customer
+data, money), consider adding them to the project:
+
+- **CI** running the same typecheck, lint and tests on every PR, plus a secret scan;
+- **branch protection** on `main`: require PRs and that CI passes;
+- **GitHub secret scanning push protection**, where your plan offers it;
+- **Dependabot** with a cooldown for dependency updates.
 
 ## Turning off lesson capture
 
-Remove the `UserPromptSubmit`, `SubagentStop` and `SessionStart` entries from the project's
-`.claude/settings.json`. Nothing else depends on them.
+Remove the `UserPromptSubmit`, `SubagentStop` and `SessionStart` entries that point at
+`ai-harness/hooks/` from `~/.claude/settings.json`. Nothing else depends on them. The next install puts
+them back, so for a lasting change remove them from `core/.claude/settings.json` in this repo.
 
 ## Uninstalling
 
-Every file the installer owns is listed in `ai-harness.manifest` (`~/.claude/ai-harness.manifest` for
-the machine, `.claude/ai-harness.manifest` in a project). Delete those paths and the manifest. In
-projects, also remove the per-project files if you don't want them (`CLAUDE.md`, `.claude/settings.json`,
-`.claude/harness-log.md`, the lint and architecture configs, `stryker.config.json`, `lefthook.yml`,
-`.github/workflows/verify.yml`). Run `pnpm exec lefthook uninstall` first to remove the git hooks.
+```bash
+./install.sh --uninstall
+```
+
+It removes every file it installed (listed in `~/.claude/ai-harness/manifest`), takes its permissions,
+sandbox settings and hooks out of `settings.json` (recorded in `settings-added.json`; your own values
+stay), and removes pnpm's cooldown if it set it. Your captured lessons stay in
+`~/.claude/ai-harness/lessons/` until you delete them.
 
 ## Testing changes to the harness
 
 ```bash
-test/run.sh           # installer and slop-check (seconds, no network beyond skill fetching)
-test/run.sh --gates   # also installs the fixture's dev dependencies and runs the real hooks
+test/run.sh           # installer, settings merge, lesson capture, slop-check (seconds)
+test/run.sh --gates   # also installs the fixture's dev dependencies and runs the real gate
 ```
 
 CI runs `--gates` on Linux and on macOS with the system bash 3.2.

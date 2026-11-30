@@ -5,7 +5,7 @@ context: fork
 agent: staff-reviewer
 disable-model-invocation: true
 argument-hint: "[focus, e.g. 'the webhook handler']"
-allowed-tools: Bash(node scripts/slop-check.mjs *) Bash(pnpm test *) Bash(pnpm exec vitest *)
+allowed-tools: Bash(node @HARNESS@/scripts/slop-check.mjs *) Bash(bash @HARNESS@/scripts/lessons.sh *) Bash(pnpm test *) Bash(pnpm exec vitest *)
 ---
 
 Review the current change: everything in the working tree (including untracked files) compared
@@ -16,7 +16,7 @@ Extra focus from the author, if any: $ARGUMENTS
 
 ## Deterministic signals
 
-!`[ -f scripts/slop-check.mjs ] && node scripts/slop-check.mjs --report || echo "slop-check is not installed in this repo; review without it."`
+!`cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && node "@HARNESS@/scripts/slop-check.mjs" --report`
 
 ## Changed files
 

@@ -1,0 +1,5 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error" },
+  "rules": { "no-console": "error", "no-await-in-loop": "error", "typescript/no-floating-promises": "error" }
+}
