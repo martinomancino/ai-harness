@@ -1,0 +1,37 @@
+# The same gates the Stop hook runs, on the whole repo. Agent and human changes face one bar.
+name: verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # slop-check needs the merge-base
+      - uses: pnpm/action-setup@v4 # reads "packageManager" from package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm arch
+      - run: pnpm deadcode
+
+      # Integration tests against real Postgres. Uncomment once db tests exist.
+      # - uses: supabase/setup-cli@v1
+      # - run: supabase start -x studio,imgproxy,inbucket,edge-runtime
+
+      - run: pnpm test
+
+      - name: slop-check (errors fail, warnings go to the job summary)
+        if: github.event_name == 'pull_request'
+        shell: bash # explicit shell enables pipefail, so tee doesn't hide the exit code
+        run: node scripts/slop-check.mjs --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_STEP_SUMMARY"

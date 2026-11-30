@@ -1,0 +1,15 @@
+# Third-party skills vendored into this repo, pinned to exact upstream commits.
+# Source of truth for scripts/vendor-skills.sh. Columns are tab-separated:
+# skill	destination	repo	path-in-repo	commit
+grill-me	core	mattpocock/skills	skills/productivity/grill-me	bbadaa631c37af594e5a05c9cefacd9956136b18
+grilling	core	mattpocock/skills	skills/productivity/grilling	bbadaa631c37af594e5a05c9cefacd9956136b18
+handoff	core	mattpocock/skills	skills/productivity/handoff	bbadaa631c37af594e5a05c9cefacd9956136b18
+diagnosing-bugs	core	mattpocock/skills	skills/engineering/diagnosing-bugs	bbadaa631c37af594e5a05c9cefacd9956136b18
+improve-codebase-architecture	core	mattpocock/skills	skills/engineering/improve-codebase-architecture	bbadaa631c37af594e5a05c9cefacd9956136b18
+codebase-design	core	mattpocock/skills	skills/engineering/codebase-design	bbadaa631c37af594e5a05c9cefacd9956136b18
+domain-modeling	core	mattpocock/skills	skills/engineering/domain-modeling	bbadaa631c37af594e5a05c9cefacd9956136b18
+supabase	packs/supabase	supabase/agent-skills	skills/supabase	c9be0e931b7930f7d02126d04774d904c381e7d7
+supabase-postgres-best-practices	packs/supabase	supabase/agent-skills	skills/supabase-postgres-best-practices	c9be0e931b7930f7d02126d04774d904c381e7d7
+vercel-react-best-practices	packs/react	vercel-labs/agent-skills	skills/react-best-practices	5a37a6329fbad3666c3207392a6a7c0110e92efb
+web-design-guidelines	packs/react	vercel-labs/agent-skills	skills/web-design-guidelines	5a37a6329fbad3666c3207392a6a7c0110e92efb
+webapp-testing	packs/react	anthropics/skills	skills/webapp-testing	e4bb5d960d87126ff3b3a8af1a104b7db67560ba

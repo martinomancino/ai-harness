@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// slop-check: cheap, deterministic heuristics on the *diff* for things linters miss —
+// disabled tests, unexplained suppressions, needless indirection, defensive noise, untested changes.
+//
+//   node scripts/slop-check.mjs [--base <ref>] [--quiet] [--report]
+//
+// --base    compare the working tree (incl. untracked files) to merge-base(<ref>, HEAD).
+//           Default: origin/main, else main, else HEAD.
+// --quiet   print errors only (used by the Stop hook).
+// --report  print everything and always exit 0 (used by /staff-review).
+// Exit 1 when there are errors. Warnings never fail; they are prompts for a human or reviewer.
+// No dependencies. Thresholds are at the top; change them deliberately.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+
+const LIMITS = { addedLines: 400, changedFiles: 15, tinyFile: 15, casts: 3, defensive: 8, catches: 3 };
+const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const IGNORE = /^(dist\/|coverage\/|supabase\/migrations\/)|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json)$/;
+const GATE_CONFIGS = /^(eslint\.config\.\w+|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
+const HARNESS_LOG = ".claude/harness-log.md";
+
+// Line rules run on every added line. scope: "src" (non-test), "test", or "any".
+const LINE_RULES = [
+  { level: "error", scope: "test", re: /\b(it|test|describe)\.only\s*\(/, msg: "focused test (.only) — remove it" },
+  { level: "error", scope: "test", re: /\b(it|test|describe)\.(skip|todo)\s*\(|\bx(it|describe)\s*\(/, msg: "test disabled (.skip/.todo) — fix the code or the test instead" },
+  { level: "error", scope: "any", re: /eslint-disable(?!.*\s--\s+\S)/, msg: "eslint-disable without `-- reason`" },
+  { level: "error", scope: "any", re: /\/\*\s*eslint-disable\s*\*\//, msg: "blanket eslint-disable for the whole file" },
+  { level: "error", scope: "src", re: /\bas\s+unknown\s+as\b/, msg: "double cast (as unknown as) — fix the types" },
+  { level: "warn", scope: "any", re: /\b(TODO|FIXME|HACK|XXX)\b(?!.*(https?:\/\/|#\d+))/, msg: "TODO without an issue link" },
+  { level: "warn", scope: "any", re: /^\s*\/\/\s*(const|let|var|if|for|while|return|await|import|export|function|class)\b|^\s*\/\/.*[;{]\s*$/, msg: "looks like commented-out code" },
+  { level: "warn", scope: "src", re: /^\s*(export\s+)?(default\s+)?(abstract\s+)?class\s+\w+/, msg: "new class — functions + plain data unless this owns state with a lifecycle" },
+  { level: "warn", scope: "src", re: /\b(class|interface|type|function|const)\s+(Abstract\w*|Base[A-Z]\w*|\w+(Manager|Factory|Helpers?|Utils?|Wrapper|Impl|Strategy|Builder|Adapter|Orchestrator|Coordinator))\b/, msg: "pattern-name abstraction — is there more than one implementation today?" },
+  { level: "warn", scope: "src", re: /\binterface\s+I[A-Z]\w*/, msg: "I-prefixed interface — usually a one-implementation abstraction" },
+  { level: "warn", scope: "test", re: /\b(vi|jest)\.mock\(\s*["'`](\.{1,2}\/|@\/|src\/)/, msg: "mocks our own module — test through the real code, mock only process boundaries" },
+  { level: "warn", scope: "test", re: /toMatch(Inline)?Snapshot\(/, msg: "snapshot assertion — assert the behaviour that matters instead" },
+];
+
+function parseArgs(argv) {
+  const args = { base: null, quiet: false, report: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--base") args.base = argv[++i];
+    else if (argv[i] === "--quiet") args.quiet = true;
+    else if (argv[i] === "--report") args.report = true;
+  }
+  return args;
+}
+
+function git(...args) {
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+}
+
+function tryGit(...args) {
+  try {
+    return git(...args).trim();
+  } catch {
+    return null;
+  }
+}
+
+function resolveBase(requested) {
+  const candidates = requested ? [requested] : ["origin/main", "main", "HEAD"];
+  for (const ref of candidates) {
+    if (!tryGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`)) continue;
+    return { ref, sha: tryGit("merge-base", ref, "HEAD") ?? ref };
+  }
+  if (requested) throw new Error(`base ref not found: ${requested}`);
+  return null; // repo without commits
+}
+
+// Returns Map<path, {status, added: [{line, text}], removed}>
+function collectChanges(baseSha) {
+  const files = new Map();
+  const entry = (path, status) => {
+    if (!files.has(path)) files.set(path, { status, added: [], removed: 0 });
+    return files.get(path);
+  };
+  if (baseSha) {
+    for (const row of git("diff", "--name-status", "--no-renames", baseSha).split("\n").filter(Boolean)) {
+      const [status, path] = row.split("\t");
+      entry(path, status[0]);
+    }
+    let current = null;
+    let lineNo = 0;
+    for (const raw of git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", baseSha).split("\n")) {
+      if (raw.startsWith("+++ ")) {
+        current = raw === "+++ /dev/null" ? null : entry(raw.slice(6), "M");
+      } else if (raw.startsWith("--- ")) {
+        continue;
+      } else if (raw.startsWith("@@")) {
+        lineNo = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
+      } else if (current && raw.startsWith("+")) {
+        current.added.push({ line: lineNo++, text: raw.slice(1) });
+      } else if (raw.startsWith("-") && current) {
+        current.removed++;
+      }
+    }
+  }
+  for (const path of git("ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean)) {
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf8");
+    const f = entry(path, "A");
+    f.status = "A";
+    f.added = text.split("\n").map((t, i) => ({ line: i + 1, text: t }));
+  }
+  return files;
+}
+
+function scopeOf(path) {
+  return TEST.test(path) ? "test" : "src";
+}
+
+function checkLines(path, f, out) {
+  const scope = scopeOf(path);
+  for (const { line, text } of f.added) {
+    for (const rule of LINE_RULES) {
+      if ((rule.scope === "any" || rule.scope === scope) && rule.re.test(text)) {
+        out.push({ level: rule.level, where: `${path}:${line}`, msg: rule.msg });
+      }
+    }
+  }
+}
+
+function count(lines, re) {
+  return lines.reduce((n, { text }) => n + (text.match(re)?.length ?? 0), 0);
+}
+
+function checkFile(path, f, out) {
+  const scope = scopeOf(path);
+  const code = f.added.filter(({ text }) => text.trim() !== "");
+  if (scope === "src" && SOURCE.test(path) && !GATE_CONFIGS.test(path)) {
+    const casts = count(code, /\bas\s+(?!const\b)[A-Z]\w*/g);
+    if (casts > LIMITS.casts) out.push({ level: "warn", where: path, msg: `${casts} type assertions added — the types are probably wrong upstream` });
+    const defensive = count(code, /\?\.|\?\?\s*(\[\]|\{\}|""|''|0|null|undefined)|\|\|\s*(\[\]|\{\})/g);
+    if (defensive > LIMITS.defensive) out.push({ level: "warn", where: path, msg: `${defensive} defensive ?./??/|| fallbacks added — make the types say what can be missing` });
+    const catches = count(code, /\bcatch\s*(\(|\{)/g);
+    if (catches > LIMITS.catches) out.push({ level: "warn", where: path, msg: `${catches} try/catch blocks added — catch only where you can handle or translate` });
+  }
+  if (f.status === "A" && scope === "src" && SOURCE.test(path)) {
+    const isBarrel = /(^|\/)index\.[cm]?[jt]sx?$/.test(path) && code.length > 0 && code.every(({ text }) => /^\s*export\s+(\*|\{|type\s+\{)[^;]*from\s/.test(text));
+    if (isBarrel) out.push({ level: "warn", where: path, msg: "new barrel file — import from the real module" });
+    else if (code.length > 0 && code.length < LIMITS.tinyFile) out.push({ level: "warn", where: path, msg: `new ${code.length}-line file — if it has one caller, keep it next to the caller` });
+  }
+  if (f.status === "D" && scope === "test") out.push({ level: "warn", where: path, msg: "test file deleted — confirm the behaviour it covered is gone or covered elsewhere" });
+  if (GATE_CONFIGS.test(path)) {
+    // One warning per skill folder, not per file inside it.
+    const where = /^\.claude\/skills\/[^/]+/.exec(path)?.[0] ?? path;
+    if (!out.some((f) => f.where === where)) out.push({ level: "warn", where, msg: "quality-gate config changed — needs explicit human sign-off" });
+  }
+}
+
+function readPkg(text) {
+  try {
+    const pkg = JSON.parse(text);
+    return { ...pkg.dependencies, ...pkg.devDependencies };
+  } catch {
+    return {};
+  }
+}
+
+function checkDependencies(baseSha, out) {
+  if (!existsSync("package.json")) return;
+  const before = readPkg((baseSha && tryGit("show", `${baseSha}:package.json`)) || "{}");
+  const after = readPkg(readFileSync("package.json", "utf8"));
+  for (const name of Object.keys(after).filter((n) => !(n in before))) {
+    out.push({ level: "warn", where: "package.json", msg: `new dependency ${name} — justify why existing deps/platform can't do it` });
+  }
+}
+
+function checkDiffShape(files, out) {
+  const relevant = [...files].filter(([p]) => SOURCE.test(p) && !GATE_CONFIGS.test(p));
+  const srcAdded = relevant.filter(([p]) => scopeOf(p) === "src").reduce((n, [, f]) => n + f.added.length, 0);
+  if (srcAdded > LIMITS.addedLines) out.push({ level: "warn", where: "diff", msg: `${srcAdded} non-test lines added — split into smaller changes?` });
+  if (relevant.length > LIMITS.changedFiles) out.push({ level: "warn", where: "diff", msg: `${relevant.length} source files touched — is this one change?` });
+  const srcTouched = relevant.some(([p, f]) => scopeOf(p) === "src" && f.added.length > 20);
+  const testsTouched = relevant.some(([p]) => scopeOf(p) === "test");
+  if (srcTouched && !testsTouched) out.push({ level: "warn", where: "diff", msg: "source changed with no test changes" });
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const base = resolveBase(args.base);
+  const files = new Map([...collectChanges(base?.sha)].filter(([p]) => !IGNORE.test(p)));
+  const findings = [];
+  for (const [path, f] of files) {
+    if (SOURCE.test(path) && path !== "scripts/slop-check.mjs") checkLines(path, f, findings);
+    checkFile(path, f, findings);
+  }
+  checkDependencies(base?.sha, findings);
+  if ([...files.keys()].some((p) => GATE_CONFIGS.test(p)) && !files.has(HARNESS_LOG)) {
+    findings.push({ level: "warn", where: HARNESS_LOG, msg: "harness changed without a log entry (problem, change, expected effect)" });
+  }
+  checkDiffShape(files, findings);
+
+  const errors = findings.filter((f) => f.level === "error");
+  const warnings = findings.filter((f) => f.level === "warn");
+  const added = [...files.values()].reduce((n, f) => n + f.added.length, 0);
+  const removed = [...files.values()].reduce((n, f) => n + f.removed, 0);
+  const show = (list) => list.forEach((f) => console.log(`  ${f.where}  ${f.msg}`));
+
+  if (!args.quiet || errors.length) {
+    console.log(`slop-check vs ${base ? `${base.ref} (${base.sha.slice(0, 8)})` : "empty repo"}: ${files.size} files, +${added}/-${removed}`);
+  }
+  if (errors.length) (console.log("ERRORS"), show(errors));
+  if (!args.quiet && warnings.length) (console.log("WARNINGS"), show(warnings));
+  if (!args.quiet && !findings.length) console.log("  clean");
+  process.exit(errors.length && !args.report ? 1 : 0);
+}
+
+main();
