@@ -7,12 +7,16 @@
 
 HARNESS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+# Paths are compared in their physical form (symlinks resolved): git reports the top level that way,
+# and on macOS /tmp and /var are symlinks, as may be a folder you keep projects in.
+physical() { (cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$1")"); } # file
+
 # The project root for a hook call: the git top level of the session's cwd, else the cwd.
 project_root() { # input-json
   local cwd
   cwd=$(jq -r '.cwd // empty' <<<"$1" 2>/dev/null)
   [ -n "$cwd" ] || cwd=${CLAUDE_PROJECT_DIR:-$PWD}
-  git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || (cd "$cwd" && pwd)
+  git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || (cd "$cwd" && pwd -P)
 }
 
 # Lessons are kept per project, outside the project: ~/.claude/ai-harness/lessons/<name>-<hash>/.
@@ -32,7 +36,7 @@ session_file() { # input-json suffix
 # Walk up from a file's folder to the project root; print the first folder where the test passes.
 find_up() { # file root test-fn [args...]
   local dir root=$2 fn=$3
-  dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd) || return 1
+  dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
   shift 3
   while :; do
     "$fn" "$dir" "$@" && { printf '%s' "$dir"; return 0; }

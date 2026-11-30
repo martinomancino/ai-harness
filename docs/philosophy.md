@@ -29,19 +29,22 @@ a factory for one class doesn't apply to them. The standards make simplicity con
 - no defensive null checks on values the types say exist: fix the type
 - prefer the diff that removes more than it adds
 
-The thresholds are tight on purpose: cyclomatic complexity 10, nesting depth 3, four parameters,
-60 lines per function. When one trips, the answer is to split the logic, not raise the number.
+Where a project's linter can enforce size, keep the limits tight: cyclomatic complexity 10, nesting
+depth 3, four parameters, 60 lines per function ([how](customizing.md#making-a-projects-gate-stronger)).
+When one trips, the answer is to split the logic, not raise the number. Where it can't, slop-check's
+warnings and the reviewer carry the rules.
 
 ## 3. The agent doesn't grade its own work
 
 An agent that writes code and then reviews it in the same context tends to approve what it just
 reasoned its way into. Two things counter that:
 
-- **The Stop gate.** Claude can't end a turn while typecheck, lint, architecture rules, slop-check or
-  the related tests are failing. "Done" means verified, not claimed.
+- **The Stop gate.** Claude can't end a turn while slop-check, the project's typecheck, its linter or
+  the related tests fail on the files it edited. "Done" means verified, not claimed.
 - **A fresh reviewer.** `/staff-review` runs a separate, read-only subagent that never saw the
   reasoning behind the change. It's told the author probably over-built and under-tested, and has to
-  confirm or refute that with evidence.
+  confirm or refute that with evidence. `/build-review` goes further: the tests are agreed before the
+  code exists, and a new critic reviews every round, optionally joined by Codex from another model family.
 
 ## 4. The agent can't lower the bar
 
@@ -57,7 +60,9 @@ needed? Nobody knows, unless the rule recorded the problem it targeted and wheth
 
 Every harness change gets an entry in `harness-log.md`: the observed problem, the change, the expected
 effect, the observed effect, and the model and date it applied to. Failed attempts stay in the log.
-`/harness-tune` reads it in full before proposing changes, so it doesn't retry what already failed.
+`/harness-tune` reads it in full before proposing changes, so it doesn't retry what already failed,
+and it measures each new check on your history before proposing it, so the expected effect starts as
+a number rather than a hope.
 
 This follows Yu et al., [arXiv:2611.18856](https://arxiv.org/abs/2611.18856). They found that when a
 harness is carried over to a new model or benchmark, a memory of root cause → edit → predicted and

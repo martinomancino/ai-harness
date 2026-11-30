@@ -69,7 +69,8 @@ check first, with [`probe.mjs`](../core/.claude/ai-harness/scripts/probe.mjs):
 - **History.** It replays the rule over the last 100 commits and lists every place it would have
   fired. A line rule (`--pattern`) is checked on added lines; anything else (`--command`), such as
   the project's linter with only the candidate rule or an edited copy of slop-check, runs in a
-  scratch checkout of each commit. The working tree is never touched.
+  scratch checkout of each commit and flags it by exiting non-zero, as linters do. The working tree
+  is never touched.
 - **Judgement.** Claude reads each history hit and calls it a real instance or a false positive.
 
 ```text

@@ -10,7 +10,7 @@ input=$(cat)
 file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")
 [ -n "$file" ] && [ -f "$file" ] || exit 0
 case "$file" in */node_modules/*) exit 0 ;; esac
-file=$(cd "$(dirname "$file")" && pwd)/$(basename "$file")
+file=$(physical "$file")
 root=$(project_root "$input")
 printf '%s\n' "$file" >>"$(session_file "$input" files)"
 

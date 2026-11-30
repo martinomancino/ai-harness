@@ -30,7 +30,7 @@ for arg in "$@"; do
        packs+=("$arg") ;;
   esac
 done
-for tool in git node jq; do
+for tool in git node jq perl; do
   command -v "$tool" >/dev/null || { echo "error: $tool is required (the hooks use it). macOS: brew install $tool" >&2; exit 1; }
 done
 

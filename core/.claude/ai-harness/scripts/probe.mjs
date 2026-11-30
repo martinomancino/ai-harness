@@ -6,8 +6,10 @@
 //
 //   --pattern <regex>   a line rule (JavaScript regex), checked on added lines
 //   --command <cmd>     any check; run in a scratch checkout of each commit with PROBE_FILES (the
-//                       changed files, one per line) and PROBE_BASE (the parent commit). A non-zero
-//                       exit or any output counts as flagged.
+//                       changed files, one per line) and PROBE_BASE (the parent commit). It flags a
+//                       commit by exiting non-zero, as linters do; its output is shown as the detail.
+//                       (Output alone doesn't count: linters print summaries on clean files.) For a
+//                       search, invert it: `! grep -n 'pattern' $PROBE_FILES`.
 //   --scope <s>         source (default) | test | all: which files count
 //   --commits <n>       how many recent commits to replay (default 100, merges skipped)
 //   --bad <file>        an example the check must flag (repeatable): a recorded instance of the mistake
@@ -114,7 +116,7 @@ function runCheck(cmd, cwd, files, base) {
     cwd, encoding: "utf8", env: { ...process.env, PROBE_FILES: files.join("\n"), PROBE_BASE: base },
   });
   const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
-  return { flagged: r.status !== 0 || output !== "", output: output.split("\n").slice(0, 3).join(" | ").slice(0, 160) };
+  return { flagged: r.status !== 0, output: output.split("\n").slice(0, 3).join(" | ").slice(0, 160) };
 }
 
 function checkExample(args, file) {

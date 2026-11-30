@@ -12,8 +12,12 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 gates=false
 [ "${1:-}" = "--gates" ] && gates=true
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Work through a symlink, as macOS does for /tmp and as a symlinked projects folder would: the hooks
+# must compare paths in their physical form.
+work_real=$(mktemp -d)
+ln -s "$work_real" "$work_real.link"
+work="$work_real.link"
+trap 'rm -rf "$work_real" "$work_real.link"' EXIT
 real_home=$HOME
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config"
 unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR
@@ -22,7 +26,8 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 
 passed=0 failed=0
 ok() { passed=$((passed + 1)); printf '  ok   %s\n' "$1"; }
-fail() { failed=$((failed + 1)); printf '  FAIL %s\n' "$1"; }
+fail() { failed=$((failed + 1)); printf '  FAIL %s\n' "$1"; return 1; }
+show() { printf '%s\n' "$1" | tail -n 15 | sed 's/^/       | /'; } # context for a failure in CI logs
 check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else fail "$name"; fi; }
 has() { grep -q -- "$2" <<<"$1"; }
 
@@ -120,7 +125,7 @@ prompt "/staff-review"
 prompt "Why did you add a factory here?
 It has one implementation."
 lessons=$(cd "$p" && bash "$tools/scripts/lessons.sh" path)
-check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/lessons/project-*) [ "$(cat "$0/project")" = "$2" ];; *) exit 1;; esac' "$lessons" "$tools" "$p"
+check "lessons live in ~/.claude, keyed by project" bash -c 'case "$0" in "$1"/lessons/project-*) [ "$(cat "$0/project")" = "$(cd "$2" && pwd -P)" ];; *) exit 1;; esac' "$lessons" "$tools" "$p"
 check "captures a correction" grep -q "try/catch" "$lessons/inbox.md"
 check "ignores a non-correction and slash commands" test "$(grep -c '^- ' "$lessons/inbox.md")" -eq 2
 check "multi-line prompt is stored on one line" grep -q "factory here? It has one" "$lessons/inbox.md"
@@ -211,8 +216,10 @@ out=$(cd "$p" && node "$probe" --pattern 'maybe \?\? \[\]' --bad "$work/bad.ts" 
 check "probe: fails when the rule flags a good example" bash -c '[ "$0" -eq 1 ] && grep -q "WRONGLY FLAGGED" <<<"$1"' "$status" "$out"
 out=$(cd "$p" && node "$probe" --pattern 'nothing-matches' --bad "$work/bad.ts" 2>&1); status=$?
 check "probe: fails when the rule misses a recorded case" bash -c '[ "$0" -eq 1 ] && grep -q "MISSED" <<<"$1"' "$status" "$out"
-out=$(cd "$p" && node "$probe" --command 'grep -l "?? \[\]" $PROBE_FILES || true' --commits 5 2>&1)
-check "probe: runs any command over past commits" has "$out" "$planted  src/services/ids.ts"
+out=$(cd "$p" && node "$probe" --command '! grep -n "?? \[\]" $PROBE_FILES' --commits 5 2>&1)
+check "probe: runs any command over past commits" bash -c 'grep -q "$1  src/services/ids.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$planted"
+out=$(cd "$p" && GITHUB_ACTIONS=true node "$probe" --command 'echo "Found 0 warnings and 0 errors."' --commits 5 2>&1)
+check "probe: output alone isn't a hit (linters print summaries)" has "$out" "flagged 0 commits"
 check "probe: leaves no scratch worktree and a clean tree" bash -c '[ "$(git -C "$0" worktree list | wc -l | tr -d " ")" -eq 1 ] && [ -z "$(git -C "$0" status --porcelain)" ]' "$p"
 check "probe: rejects ambiguous arguments" bash -c 'cd "$0" && node "$1" --pattern x --command y; [ $? -eq 2 ]' "$p" "$probe"
 check "harness-tune probes before proposing" bash -c 'grep -q "Probe each candidate check" "$0" && grep -q "$1" "$0"' "$claude/skills/harness-tune/SKILL.md" "$probe"
@@ -288,7 +295,7 @@ if $gates; then
   git -C "$p" add -A && git -C "$p" commit -qm "add log"
   logged=$(git -C "$p" rev-parse --short=8 HEAD)
   out=$(cd "$p" && node "$probe" --command 'node_modules/.bin/oxlint -A all -D no-console $PROBE_FILES' --commits 10 2>&1)
-  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged"
+  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged" || show "$out"
   check "the gate left nothing behind in the project" bash -c '[ -z "$(git -C "$0" status --porcelain --ignored | grep -Ev "node_modules|pnpm-lock.yaml")" ]' "$p"
 fi
 

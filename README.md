@@ -22,6 +22,7 @@ flowchart LR
     E -- "tries to finish" --> H2{"Stop gate, on files Claude edited<br/>slop-check · types · lint · related tests"}
     H2 -- fail --> E
     H2 -- pass --> R["/staff-review<br/>fresh, skeptical reviewer"]
+    R -. "corrections and findings" .-> L["/harness-tune<br/>recurring mistakes become checks"]
 ```
 
 ## What's in it
@@ -65,9 +66,12 @@ cd ~/code/ai-harness
 ./install.sh supabase react    # packs are optional; re-run any time to update
 ```
 
-Restart Claude Code. That's all: open any project and the harness is there. It needs `git`, `node` and
-`jq` (`brew install jq`). Your existing `~/.claude/settings.json` is merged, not replaced, and backed
-up first; `./install.sh --uninstall` takes out exactly what it added.
+Restart Claude Code. That's all: open any project and the harness is there. It needs `git`, `node`,
+`jq` and `perl` (`brew install jq`; the rest ship with macOS). Your existing `~/.claude/settings.json` is
+merged, not replaced, and backed up first.
+
+To update, `git pull` and run `./install.sh` again with the same packs. Leaving a pack out removes it.
+`./install.sh --uninstall` takes out exactly what it added and keeps your captured lessons.
 
 The gate is as strong as the project's tools. In a TypeScript repo with tsc, Oxlint or ESLint and
 Vitest or Jest, every edit Claude makes is typechecked, linted and tested. In a repo without them,
@@ -94,11 +98,11 @@ Claude is held to slop-check, the standards and the reviewer. [What runs where](
 
 - [Philosophy](docs/philosophy.md): the principles and the reasoning behind them
 - [Workflows](docs/workflows.md): how to use it day to day
-- [How it works](docs/how-it-works.md): instruction layers, the hooks and gate, the loop, the security model
+- [How it works](docs/how-it-works.md): what's installed where, the hooks and gate, the loop, the security model
 - [Checks](docs/checks.md): every check, its threshold, and why it exists
 - [How it learns](docs/learning.md): from corrections and reviews to checks
 - [Skills](docs/skills.md): what's included, what isn't, and how they're kept up to date
-- [Customizing](docs/customizing.md): packs, thresholds, what to add to a project if you want more
+- [Customizing](docs/customizing.md): packs, changing rules, making a project's gate stronger, uninstalling
 
 ## Repository layout
 
@@ -133,10 +137,14 @@ the sandbox is the real boundary. More in [How it works](docs/how-it-works.md#li
 - The harness log follows *Self-Improvement Memory Enables Continual Recursive Self-Improvement*
   (Yu et al., [arXiv:2611.18856](https://arxiv.org/abs/2611.18856)): carrying a harness across models
   works better with a record of why each change was made and what it did.
+- Probing a candidate rule before adopting it comes from Harness² (Xu et al.,
+  [arXiv:2610.14224](https://arxiv.org/abs/2610.14224)), applied here to your own git history, with
+  you approving the result.
 - Third-party skills belong to their authors and keep their licences:
   [Matt Pocock](https://github.com/mattpocock/skills) (MIT),
   [Supabase](https://github.com/supabase/agent-skills) (MIT),
-  [Vercel Labs](https://github.com/vercel-labs/agent-skills) (MIT),
+  [Vercel Labs](https://github.com/vercel-labs/agent-skills) (MIT as declared in each skill; the repo
+  has no LICENSE file, so a NOTICE recording that travels with the copy),
   [Anthropic](https://github.com/anthropics/skills) (Apache-2.0).
   They are fetched from those repos at install time, not redistributed here.
 

@@ -1,6 +1,6 @@
 # Skills
 
-Two skills are this repo's own. The rest are third-party: chosen one by one to fill a gap the harness
+Three skills are this repo's own. The rest are third-party: chosen one by one to fill a gap the harness
 doesn't cover, read before adoption, pinned to an exact commit in [`vendor.tsv`](../vendor.tsv), and
 fetched from their authors at install time with their licence files.
 
@@ -15,7 +15,7 @@ invoke it).
 | --- | --- | --- |
 | `staff-review` | you | Runs the read-only `staff-reviewer` subagent on the current change, with slop-check's output as leads. See [checks](checks.md#the-reviewer). |
 | `build-review` | you | Executor/critic loop, tests first: the `executor` writes acceptance tests as expected failures, a critic checks them, the executor builds; then a fresh `staff-reviewer` critiques each round with slop-check and mutation results, and the executor fixes or disputes with evidence, up to 3 rounds. `--panel` adds critics (Codex too, if installed); `--no-tests-first` for refactors. See [how it works](how-it-works.md#the-executorcritic-loop). |
-| `harness-tune` | you | With no argument, harvests captured lessons and promotes recurring ones ([how](learning.md)). Otherwise proposes harness changes from evidence: reads the harness log first, prefers the most deterministic fix (type → lint → arch → test → heuristic → hook → prose), writes the expected effect for each change, and re-checks every rule after a model switch. Applies nothing until you approve. |
+| `harness-tune` | you | With no argument, harvests captured lessons and promotes recurring ones ([how](learning.md)). Otherwise proposes changes from evidence: reads the harness log first, prefers the most deterministic fix (type → lint → arch → test → heuristic → hook → prose), probes each candidate check on recorded cases and recent commits, writes the measured effect into the log, and re-checks every rule after a model switch. Applies nothing until you approve. |
 
 ### Core: [mattpocock/skills](https://github.com/mattpocock/skills), MIT
 
@@ -37,7 +37,7 @@ invoke it).
 The pack's own rule adds the hard limits: SQL against the local database only, RLS in the same
 migration that creates a table, service-role key only server-side, policies tested as a second user.
 
-### React pack: [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills), MIT · [anthropics/skills](https://github.com/anthropics/skills), Apache-2.0
+### React pack: [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills), MIT (declared per skill; no LICENSE file upstream, so a NOTICE says so) · [anthropics/skills](https://github.com/anthropics/skills), Apache-2.0
 
 | Skill | Trigger | Why it's here |
 | --- | --- | --- |
