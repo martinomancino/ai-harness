@@ -40,9 +40,17 @@ flowchart LR
   the schema is checked for RLS and index problems before Claude can finish.
 - **A reviewer that didn't write the code.** `/staff-review` runs a read-only subagent with fresh context,
   told to assume the change is over-built and to prove it either way.
-- **An executor/critic loop.** `/build-review <task>` has an executor build the change (it can't
-  finish until the checks pass), then a fresh critic each round, until the critic approves, 3 rounds
-  run out, or they reach a disagreement only you can settle. [How](docs/how-it-works.md#the-executorcritic-loop)
+- **An executor/critic loop, tests first.** `/build-review <task>` has an executor write the acceptance
+  tests as expected failures, a critic check them against the criteria, then the executor build the
+  change (it can't finish until the checks pass). A fresh critic each round, armed with mutation-testing
+  results, reviews until it approves, 3 rounds run out, or they reach a disagreement only you can settle.
+  `--panel` adds critics, including Codex from a different model family when it's installed.
+  [How](docs/how-it-works.md#the-executorcritic-loop)
+- **Mutation testing on changed code.** Stryker plants small bugs in the lines you changed and lists
+  each one no test caught, so "tests pass" also means "tests would notice". [Checks](docs/checks.md#mutation-testing)
+- **The same bar outside Claude.** Git hooks (lefthook) run the fast checks on every commit and the slow
+  ones on push, whoever commits; Claude can't skip them with `--no-verify`. An optional pack runs the
+  same reviewer on every pull request in GitHub Actions. [PR review](docs/how-it-works.md#pr-review)
 - **A harness log.** Every rule records the problem it targets, what it was expected to do and what
   happened. `/harness-tune` reads it before changing anything, which matters most after a model switch.
 - **Learning from mistakes.** Hooks capture your corrections and every review's findings. `/harness-tune`
@@ -79,7 +87,7 @@ same commands to update. Full details in [Customizing](docs/customizing.md).
 | --- | --- |
 | The task is fuzzy | `/grill-me`: one round of questions at a time, each with a recommended answer |
 | Before a non-trivial change | `/plan <task>` (Claude Code's plan mode: edits are blocked by the tool) |
-| A well-specified change you want built and reviewed hands-off | `/build-review <task + acceptance criteria>`; add `--panel` for three critics |
+| A well-specified change you want built and reviewed hands-off | `/build-review <task + acceptance criteria>`; `--panel` for more critics, `--no-tests-first` for pure refactors |
 | Something's broken | "debug this": no theories until a command reproduces the bug |
 | Before pushing | `/staff-review`, then `/simplify` to apply cleanups |
 | UI change | `/web-design-guidelines <files>`; `webapp-testing` checks it in a browser |
@@ -113,10 +121,13 @@ core/                         installed everywhere
   CLAUDE.md                     per-project template
   .oxlintrc.json, .dependency-cruiser.cjs, knip.json, tsconfig.base.json
   scripts/slop-check.mjs        the diff scanner
+  scripts/mutate.sh, stryker.config.json   mutation testing on changed files
+  lefthook.yml                  git hooks for commits made outside Claude
   .github/workflows/verify.yml  CI template: gates, secret scan, workflow audit
   .github/dependabot.yml        pinned actions and dependencies, 7-day cooldown
 packs/supabase                rules, migration lint + advisors (db-check.sh, .squawk.toml, CI workflow)
 packs/react                   path-scoped rules for React UIs
+packs/pr-review               Claude reviews every PR in GitHub Actions (claude-code-action)
 test/                         self-test: installer, slop-check and the real hooks on a fixture
 ```
 
@@ -124,7 +135,8 @@ test/                         self-test: installer, slop-check and the real hook
 
 The installer, slop-check and hooks have an automated test suite: `test/run.sh --gates` runs the real
 tools on a fixture project, and CI runs it on Linux and on macOS's bash 3.2. The Betterleaks scan and the
-Supabase advisors need Docker or a running Supabase stack, so they're first exercised on your first PR.
+Supabase advisors need Docker or a running Supabase stack, and the PR review needs a Claude token and
+the GitHub App, so those are first exercised on your first PR.
 The tooling is JS/TS. The
 standards and skills aren't tied to a language, and the hooks only call package.json script names, so
 other stacks need their own scripts behind those names. Bash deny rules are speed bumps; the sandbox is

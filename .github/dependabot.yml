@@ -2,7 +2,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directories: ["/", "/core", "/packs/supabase"]
+    directories: ["/", "/core", "/packs/supabase", "/packs/pr-review"]
     schedule:
       interval: weekly
     cooldown:

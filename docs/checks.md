@@ -191,7 +191,40 @@ checking anything. What the harness uses instead:
   boundaries, every test must fail if the code were wrong
 - the reviewer's instruction to name a concrete bug the tests would miss
 
-For a periodic deeper check on test quality, run mutation testing (e.g. Stryker) on the domain logic.
+- mutation testing on the changed code, below
+
+## Mutation testing
+
+[`scripts/mutate.sh`](../core/scripts/mutate.sh) and [`stryker.config.json`](../core/stryker.config.json).
+
+A green suite says the code ran; it doesn't say the tests would notice if it were wrong. Mutation
+testing checks that directly: [Stryker](https://stryker-mutator.io) makes small changes to the source
+(`>=` to `>`, `true` to `false`, a body emptied) and runs the tests that cover each one. A mutant the
+tests don't kill is a bug they would miss. It's the check most resistant to tests written to pass,
+which is the test-quality failure AI agents are most prone to.
+
+`scripts/mutate.sh` keeps it fast and focused by mutating only the source files changed against the
+base branch (`--base <ref>`, or files as arguments), using per-test coverage so each mutant runs only
+the tests that reach it. It prints the score and every surviving mutant with its line:
+
+```text
+Mutation score on changed code: 10% (1/10 mutants killed)
+Bugs these tests would miss:
+  src/services/stories.ts:13  not covered by any test: EqualityOperator → age > 18   | return age >= 18;
+  src/services/stories.ts:4  survived: ConditionalExpression → true   | if (isAdmin) return …
+```
+
+It's report-only by default: in CI the score goes to the job summary, and in `/build-review` the
+survivors go to the critic as findings. `--fail-under <score>` makes it a gate; add it in CI once the
+score on new code is routinely high. It's not in the Stop hook: on a large change it takes minutes,
+and an equivalent mutant (one that changes no behaviour) needs judgement, which the critic supplies.
+Skips cleanly when Stryker isn't installed or no source file changed.
+
+## Git hooks ([`lefthook.yml`](../core/lefthook.yml))
+
+The same checks for commits that don't go through Claude: slop-check, Oxlint and Prettier on staged
+files at commit; typecheck, architecture, the full tests and the migration check at push. Claude is
+denied `--no-verify`. Details in [How it works](how-it-works.md#git-hooks).
 
 ## The reviewer
 

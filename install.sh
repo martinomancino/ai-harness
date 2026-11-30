@@ -73,11 +73,19 @@ else
       [ -d "$d" ] && cp -R "$d/." "$stage/"
     done
   done
-  $lean && rm -rf "$stage/.claude/skills" "$stage/.claude/agents" "$stage/.claude/rules/standards.md"
+  if $lean; then
+    rm -rf "$stage/.claude/skills" "$stage/.claude/agents" "$stage/.claude/rules/standards.md"
+    # The PR review runs in CI, where ~/.claude doesn't exist: it needs the reviewer and standards in the repo.
+    if printf '%s\n' ${packs[@]+"${packs[@]}"} | grep -qx pr-review; then
+      mkdir -p "$stage/.claude/agents" "$stage/.claude/rules"
+      cp "$here/core/.claude/agents/staff-reviewer.md" "$stage/.claude/agents/"
+      cp "$here/core/.claude/rules/standards.md" "$stage/.claude/rules/"
+    fi
+  fi
 fi
 
 # Copied only when absent: these get edited per project.
-per_project='^(CLAUDE\.md|\.claude/settings\.json|\.claude/harness-log\.md|\.oxlintrc\.json|\.dependency-cruiser\.cjs|knip\.json|\.squawk\.toml|\.github/dependabot\.yml|\.github/workflows/[^/]+\.yml)$'
+per_project='^(CLAUDE\.md|\.claude/settings\.json|\.claude/harness-log\.md|\.oxlintrc\.json|\.dependency-cruiser\.cjs|knip\.json|\.squawk\.toml|stryker\.config\.json|lefthook\.yml|\.github/dependabot\.yml|\.github/workflows/[^/]+\.yml)$'
 
 # 2. Copy. Skill folders are replaced wholesale so files removed upstream disappear too.
 created=() updated=() kept=() removed=() owned=()
@@ -147,6 +155,13 @@ if [ "$mode" = project ]; then
     printf '\n# ai-harness: raw lessons captured by hooks (triaged by /harness-tune)\n.claude/lessons/\n' >>"$root/.gitignore"
     created+=(".gitignore: added .claude/lessons/")
   fi
+  # Mutation testing writes a report and a scratch copy of the project.
+  for ignore in reports/mutation/ .stryker-tmp/; do
+    if ! grep -qxF "$ignore" "$root/.gitignore" 2>/dev/null; then
+      printf '%s\n' "$ignore" >>"$root/.gitignore"
+      created+=(".gitignore: added $ignore")
+    fi
+  done
   if [ -f "$root/package.json" ]; then
     script_report=$(node - "$root/package.json" ${packs[@]+"${packs[@]}"} <<'EOF'
 const fs = require("fs");
@@ -163,11 +178,16 @@ const want = {
   arch: "depcruise src --config .dependency-cruiser.cjs",
   deadcode: "knip",
   slop: "node scripts/slop-check.mjs",
+  mutate: "bash scripts/mutate.sh",
   verify: "pnpm typecheck && pnpm lint && pnpm arch && pnpm deadcode && pnpm test && pnpm slop",
 };
 // Naming squawk in the script fails fast if it isn't installed, and tells Knip the dependency is used.
 if (packs.includes("supabase")) want["db:check"] = "squawk --version >/dev/null && bash scripts/db-check.sh";
 pkg.scripts ??= {};
+// Git hooks for commits made outside Claude Code. Only once lefthook is installed: a prepare script
+// that can't run would break every pnpm install.
+const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+if ("lefthook" in deps) want.prepare = "lefthook install";
 const added = [], differs = [];
 for (const [name, cmd] of Object.entries(want)) {
   if (!(name in pkg.scripts)) { pkg.scripts[name] = cmd; added.push(name); }
@@ -175,6 +195,7 @@ for (const [name, cmd] of Object.entries(want)) {
 }
 if (added.length) fs.writeFileSync(file, JSON.stringify(pkg, null, raw.match(/^\s+/m)?.[0] ?? 2) + (raw.endsWith("\n") ? "\n" : ""));
 console.log(added.length ? `  added scripts: ${added.join(", ")}` : "  all harness scripts already present");
+if (!("lefthook" in deps)) console.log("  git hooks: not set up yet (see Next)");
 for (const d of differs) console.log(`  kept existing ${d}`);
 EOF
     )
@@ -210,10 +231,13 @@ fi
 echo "Next:"
 command -v jq >/dev/null || echo "  - install jq (the hooks need it): brew install jq"
 echo "  - pnpm add -D oxlint oxlint-tsgolint prettier knip dependency-cruiser vitest @types/node \\"
-echo "      @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6"
+echo "      @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6 \\"
+echo "      @stryker-mutator/core @stryker-mutator/vitest-runner lefthook"
 echo "    (tsc is TypeScript 7; tools that need the compiler API get TypeScript 6 under the typescript name)"
+echo "  - git hooks for commits outside Claude: pnpm pkg set scripts.prepare=\"lefthook install\" && pnpm exec lefthook install"
 for pack in ${packs[@]+"${packs[@]}"}; do
   [ "$pack" = supabase ] && echo "  - pnpm add -D squawk-cli   (migration linter for the Supabase pack)"
+  [ "$pack" = pr-review ] && echo "  - claude setup-token, then add it as the CLAUDE_CODE_OAUTH_TOKEN repo secret and install the Claude GitHub App (docs/how-it-works.md#pr-review)"
 done
 echo "  - fill in CLAUDE.md, adjust .dependency-cruiser.cjs paths and knip.json entry"
 echo "  - pnpm verify, then commit"

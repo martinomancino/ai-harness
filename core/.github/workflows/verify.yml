@@ -16,7 +16,7 @@ jobs:
   verify:
     name: gates
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -48,6 +48,14 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/slop-check.mjs --base "origin/${BASE_REF}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Mutation testing on changed files (report only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        # Add --fail-under 70 once the score on new code is routinely above it.
+        run: bash scripts/mutate.sh --base "origin/${BASE_REF}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Secret scan of this PR's commits (Betterleaks)
         if: github.event_name == 'pull_request'

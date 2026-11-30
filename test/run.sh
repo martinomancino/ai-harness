@@ -61,6 +61,9 @@ check "every agent and skill has valid frontmatter with name and description" no
   }' "$here"/core/.claude/agents/*.md "$here"/core/.claude/skills/*/SKILL.md
 check "executor cannot finish without passing stop-verify" bash -c 'grep -A4 "^  Stop:" "$0" | grep -q "stop-verify.sh"' "$here/core/.claude/agents/executor.md"
 check "executor cannot spawn further agents" bash -c 'grep -E "^tools:" "$0" | grep -vq "Agent"' "$here/core/.claude/agents/executor.md"
+check "build-review writes the tests first, as expected failures" bash -c 'grep -q "phase: tests" "$0" && grep -q "test.fails" "$0" && grep -q "phase: tests" "$1"' "$here/core/.claude/skills/build-review/SKILL.md" "$here/core/.claude/agents/executor.md"
+check "build-review feeds surviving mutants to the critic" grep -q "scripts/mutate.sh" "$here/core/.claude/skills/build-review/SKILL.md"
+check "the Codex critic runs read-only" grep -q "codex exec --sandbox read-only" "$here/core/.claude/skills/build-review/SKILL.md"
 check "critic stays read-only" bash -c 'grep -E "^disallowedTools:.*Edit.*Write" "$0" >/dev/null' "$here/core/.claude/agents/staff-reviewer.md"
 
 echo "project install"
@@ -79,12 +82,30 @@ check "--lean removes shared skills, agent and standards" test ! -e "$p/.claude/
 check "--lean keeps hooks and pack rules" test -x "$p/.claude/hooks/stop-verify.sh" -a -f "$p/.claude/rules/supabase.md"
 out=$("$here/install.sh" "$p" bogus 2>&1)
 check "rejects an unknown pack" has "$out" "unknown pack"
+p3="$work/project3"
+new_project "$p3"
+"$here/install.sh" "$p3" --lean pr-review >/dev/null 2>&1
+check "--lean with pr-review keeps the reviewer and standards for CI" test -f "$p3/.claude/agents/staff-reviewer.md" -a -f "$p3/.claude/rules/standards.md" -a ! -e "$p3/.claude/agents/executor.md" -a ! -e "$p3/.claude/skills"
+check "pr-review workflow is pinned and skips fork PRs" bash -c 'grep -Eq "claude-code-action@[0-9a-f]{40}" "$0" && grep -q "head.repo.full_name == github.repository" "$0"' "$p3/.github/workflows/claude-review.yml"
+check "lefthook gets a prepare script once it's a dependency" test "$(jq -r .scripts.prepare "$p3/package.json")" = "lefthook install"
+p4="$work/project4"
+new_project "$p4"
+jq 'del(.devDependencies.lefthook)' "$p4/package.json" >"$p4/p.json" && mv "$p4/p.json" "$p4/package.json"
+out=$("$here/install.sh" "$p4" --lean 2>&1)
+check "no prepare script without lefthook (it would break installs)" test "$(jq -r '.scripts.prepare // "none"' "$p4/package.json")" = none
+check "tells you how to set up git hooks" has "$out" "lefthook install"
+check "ships mutation testing and git hooks config" test -f "$p4/stryker.config.json" -a -f "$p4/lefthook.yml" -a -f "$p4/scripts/mutate.sh"
+check "gitignores mutation reports" bash -c 'grep -qxF "reports/mutation/" "$0/.gitignore" && grep -qxF ".stryker-tmp/" "$0/.gitignore"' "$p4"
 
 echo "supply chain and permissions"
 settings="$p/.claude/settings.json"
 for rule in "Bash(npm *)" "Bash(npx *)" "Bash(pnpm install *)" "Bash(pnpm i *)" "Bash(pnpm dlx *)" "Bash(git -C * push *)"; do
   check "asks before $rule" bash -c 'jq -e --arg r "$1" ".permissions.ask | index(\$r)" "$0" >/dev/null' "$settings" "$rule"
 done
+for rule in "Bash(git commit --no-verify*)" "Bash(git commit -n *)" "Bash(git push --no-verify*)"; do
+  check "denies $rule" bash -c 'jq -e --arg r "$1" ".permissions.deny | index(\$r)" "$0" >/dev/null' "$settings" "$rule"
+done
+check "asks before each Codex run (it sends code to OpenAI)" bash -c 'jq -e ".permissions.ask | index(\"Bash(codex exec *)\")" "$0" >/dev/null' "$settings"
 check "sandbox egress is the npm registry only" test "$(jq -c '.sandbox.network.allowedDomains' "$settings")" = '["registry.npmjs.org"]'
 check "installer adds a 7-day package cooldown" grep -qx 'minimumReleaseAge: 10080' "$p/pnpm-workspace.yaml"
 check "cooldown is added only once" test "$(grep -c '^minimumReleaseAge:' "$p/pnpm-workspace.yaml")" -eq 1
@@ -142,6 +163,7 @@ cat >"$p/src/services/reportManager.test.ts" <<'EOF'
 import { it } from "vitest";
 it.only("runs", () => {});
 it.skip("later", () => {});
+it.fails("not built yet", () => {});
 EOF
 out=$(cd "$p" && node scripts/slop-check.mjs 2>&1); status=$?
 check "sloppy change fails" test "$status" -eq 1
@@ -149,6 +171,7 @@ check "catches .only" has "$out" "focused test"
 check "catches .skip" has "$out" "test disabled"
 check "catches eslint-disable without a reason" has "$out" "without \`-- reason\`"
 check "warns on a pattern-named class" has "$out" "pattern-name abstraction"
+check "warns on a leftover expected-failure test" has "$out" "expected-failure test (.fails)"
 out=$(cd "$p" && node scripts/slop-check.mjs --report 2>&1); status=$?
 check "--report never fails" test "$status" -eq 0
 rm "$p/src/services/reportManager.ts" "$p/src/services/reportManager.test.ts"
@@ -205,6 +228,24 @@ if $gates; then
   out=$(echo '{"stop_hook_active":false}' | "$p/.claude/hooks/stop-verify.sh" 2>&1); status=$?
   check "stop hook accepts a safe migration" test "$status" -eq 0
   rm -rf "$p/supabase"
+
+  printf '\nexport function isAdult(age: number): boolean {\n  return age >= 18;\n}\n' >>"$p/src/services/stories.ts"
+  out=$(cd "$p" && bash scripts/mutate.sh 2>&1); status=$?
+  check "mutation testing runs on the changed file only" has "$out" "1 file(s): src/services/stories.ts"
+  check "lists the bugs the tests would miss" bash -c 'grep -q "Bugs these tests would miss" <<<"$0" && grep -q "stories.ts:.*age >= 18" <<<"$0"' "$out"
+  check "mutation testing is report-only by default" test "$status" -eq 0
+  (cd "$p" && bash scripts/mutate.sh --fail-under 90 >/dev/null 2>&1); status=$?
+  check "--fail-under turns a low score into a failure" test "$status" -eq 1
+  git -C "$p" checkout -q src/services/stories.ts
+
+  (cd "$p" && pnpm exec lefthook install >/dev/null 2>&1)
+  printf 'export function f(): void {\n  console.log(1);\n}\n' >"$p/src/services/f.ts"
+  git -C "$p" add src/services/f.ts
+  (cd "$p" && git -c user.name=t -c user.email=t@t commit -qm bad >/dev/null 2>&1); status=$?
+  check "git pre-commit hook blocks a lint error outside Claude" test "$status" -ne 0
+  printf 'export function f(): number {\n  return 1;\n}\n' >"$p/src/services/f.ts"
+  git -C "$p" add src/services/f.ts
+  check "git pre-commit hook lets clean code through" bash -c 'cd "$0" && git -c user.name=t -c user.email=t@t commit -qm good' "$p"
 fi
 
 echo

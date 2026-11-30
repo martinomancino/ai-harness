@@ -85,3 +85,31 @@ Format:
   - Expected: Stop gate at least as strict with faster runs; drift caught by Dependabot PRs rather than audits.
   - Observed:
   - Status: active
+
+## H-11: Tests written after the code fit the code, not the requirement
+- Seen: 2026-11, harness audit. Evidence: `/build-review` let the executor write code and tests together; the critic only saw both at once.
+- Attempt 2026-11-29: tests-first phase: acceptance tests as `test.fails` reviewed against the criteria before implementation; slop-check warns on leftover `.fails`; the loop can't pass with one.
+  - Expected: every criterion has a test agreed before the code; fewer "tests pass but behaviour is wrong" findings in later rounds.
+  - Observed:
+  - Status: active
+
+## H-12: Green tests that wouldn't catch a bug
+- Seen: 2026-11, harness audit. Evidence: coverage isn't a gate, and the only test-strength check was the reviewer's judgement.
+- Attempt 2026-11-29: `scripts/mutate.sh` (Stryker, changed files only) feeds surviving mutants to the critic in `/build-review` and reports the score in CI.
+  - Expected: surviving mutants on changed lines fall over time; turn on `--fail-under` in CI once routinely above 70%.
+  - Observed:
+  - Status: active
+
+## H-13: Commits outside Claude Code skip every gate
+- Seen: 2026-11, harness audit. Evidence: hooks run only in Claude sessions; humans, other tools and `--no-verify` bypass them.
+- Attempt 2026-11-29: lefthook pre-commit/pre-push; Claude denied `--no-verify`, `-n`, `LEFTHOOK=0`; branch-protection ruleset documented.
+  - Expected: nothing reaches main without the gates, whoever wrote it.
+  - Observed:
+  - Status: active
+
+## H-14: One model family as both author and critic
+- Seen: 2026-11, harness audit. Evidence: executor and critic are both Claude, so shared blind spots pass review.
+- Attempt 2026-11-29: optional Codex critic in `/build-review --panel` (read-only, findings verified by a Claude critic); optional `pr-review` pack runs the staff-reviewer on every PR.
+  - Expected: Codex findings confirmed by the Claude critic at a useful rate; drop it if most are rejected or duplicates.
+  - Observed:
+  - Status: active

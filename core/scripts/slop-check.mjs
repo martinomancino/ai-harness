@@ -17,7 +17,7 @@ const LIMITS = { addedLines: 400, changedFiles: 15, tinyFile: 15, casts: 3, defe
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /^(dist\/|coverage\/|supabase\/migrations\/)|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json)$/;
-const GATE_CONFIGS = /^(eslint\.config\.\w+|\.oxlintrc\.json|\.squawk\.toml|pnpm-workspace\.yaml|\.github\/dependabot\.yml|lefthook\.ya?ml|scripts\/db-check\.sh|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
+const GATE_CONFIGS = /^(eslint\.config\.\w+|\.oxlintrc\.json|\.squawk\.toml|pnpm-workspace\.yaml|\.github\/dependabot\.yml|lefthook\.ya?ml|stryker\.config\.\w+|scripts\/(db-check|mutate)\.sh|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
 const HARNESS_LOG = ".claude/harness-log.md";
 
 // Line rules run on every added line. scope: "src" (non-test), "test", or "any".
@@ -33,6 +33,7 @@ const LINE_RULES = [
   { level: "warn", scope: "src", re: /\b(class|interface|type|function|const)\s+(Abstract\w*|Base[A-Z]\w*|\w+(Manager|Factory|Helpers?|Utils?|Wrapper|Impl|Strategy|Builder|Adapter|Orchestrator|Coordinator))\b/, msg: "pattern-name abstraction — is there more than one implementation today?" },
   { level: "warn", scope: "src", re: /\binterface\s+I[A-Z]\w*/, msg: "I-prefixed interface — usually a one-implementation abstraction" },
   { level: "warn", scope: "test", re: /\b(vi|jest)\.mock\(\s*["'`](\.{1,2}\/|@\/|src\/)/, msg: "mocks our own module — test through the real code, mock only process boundaries" },
+  { level: "warn", scope: "test", re: /\b(it|test)\.fails\s*\(/, msg: "expected-failure test (.fails) — fine while tests come first; turn it into a plain test once the code exists" },
   { level: "warn", scope: "test", re: /toMatch(Inline)?Snapshot\(/, msg: "snapshot assertion — assert the behaviour that matters instead" },
 ];
 

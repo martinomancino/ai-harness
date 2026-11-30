@@ -14,7 +14,7 @@ invoke it).
 | Skill | Trigger | What it does |
 | --- | --- | --- |
 | `staff-review` | you | Runs the read-only `staff-reviewer` subagent on the current change, with slop-check's output as leads. See [checks](checks.md#the-reviewer). |
-| `build-review` | you | Executor/critic loop: the `executor` agent builds, a fresh `staff-reviewer` critiques each round, the executor fixes or disputes with evidence, up to 3 rounds. See [how it works](how-it-works.md#the-executorcritic-loop). |
+| `build-review` | you | Executor/critic loop, tests first: the `executor` writes acceptance tests as expected failures, a critic checks them, the executor builds; then a fresh `staff-reviewer` critiques each round with slop-check and mutation results, and the executor fixes or disputes with evidence, up to 3 rounds. `--panel` adds critics (Codex too, if installed); `--no-tests-first` for refactors. See [how it works](how-it-works.md#the-executorcritic-loop). |
 | `harness-tune` | you | With no argument, harvests captured lessons and promotes recurring ones ([how](learning.md)). Otherwise proposes harness changes from evidence: reads the harness log first, prefers the most deterministic fix (type → lint → arch → test → heuristic → hook → prose), writes the expected effect for each change, and re-checks every rule after a model switch. Applies nothing until you approve. |
 
 ### Core (every project): [mattpocock/skills](https://github.com/mattpocock/skills), MIT

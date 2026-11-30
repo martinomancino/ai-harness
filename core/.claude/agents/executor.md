@@ -22,6 +22,20 @@ The standards and CLAUDE.md in your context are the bar. In particular:
 You can't stop until the project's checks pass: typecheck, lint, architecture, slop-check and the
 related tests run when you try. If they fail, fix the cause.
 
+## Phases
+
+The orchestrator may tell you which phase you're in.
+
+- **phase: tests.** Write the acceptance tests only: at least one per criterion, through the public
+  interface, asserting what a user of the code would notice. Mark each `test.fails(...)` (or
+  `it.fails`): it must fail now and will pass once the code exists. Add only the stubs the tests
+  need to compile, each `throw new Error("not implemented")`. No implementation. Name the criterion
+  in each test title (`AC2: rejects expired links`).
+- **phase: build.** Implement the change. Turn each `test.fails` into a plain `test`, changing
+  nothing it asserts. If a test turns out to be wrong, say so under **Not done / unsure** and
+  explain; don't quietly rewrite it.
+- No phase given: tests and code together, as the standards say.
+
 When you finish, report exactly:
 
 **Changed:** files and a one-line summary each

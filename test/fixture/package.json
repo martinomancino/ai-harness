@@ -3,10 +3,13 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "26.6.6",
     "@typescript/native": "npm:typescript@7.0.2",
     "dependency-cruiser": "18.8.0",
     "knip": "6.47.0",
+    "lefthook": "2.2.2",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2007",
     "prettier": "3.10.1",
