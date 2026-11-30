@@ -1,0 +1,6 @@
+# Squawk: Postgres migration linter (https://squawkhq.com/docs/rules).
+# Every other rule stays on: lock/statement timeouts, CONCURRENTLY, no renames, no required columns
+# without defaults, bigint over int, and so on.
+excluded_rules = [
+  "prefer-robust-stmts", # IF [NOT] EXISTS everywhere; noise for migrations that run once, in order
+]

@@ -1,0 +1,79 @@
+# Philosophy
+
+Seven principles decide what goes into this harness and what stays out.
+
+## 1. Enforce, don't instruct
+
+An instruction in CLAUDE.md is followed most of the time. A lint rule is followed every time, and when
+it isn't, something fails. So every rule climbs a ladder, and stops at the first rung that can hold it:
+
+**type → lint rule → architecture rule → test → diff heuristic → hook → one line of prose**
+
+"Never use `any`" doesn't need a sentence in a prompt; it's the `typescript/no-explicit-any` lint rule.
+"Business logic doesn't import the HTTP layer" is a dependency-cruiser rule. Prose is for what no tool
+can judge: whether an abstraction earns its place, whether a test would catch a real bug. When a
+prose rule becomes checkable, the prose is deleted.
+
+This also keeps the instruction files short. Long instruction files get followed less well, and every
+line costs context in every session.
+
+## 2. Simplicity is a constraint, not a taste
+
+Agents accelerate entropy. They don't get tired of typing, so the cost that keeps humans from writing
+a factory for one class doesn't apply to them. The standards make simplicity concrete enough to check:
+
+- no abstraction before the third real use; two similar blocks are fine
+- a function, module or class that only forwards calls shouldn't exist
+- no interface, factory, manager or strategy with a single implementation
+- a reader reaches the code doing the work within two jumps from the entry point
+- no defensive null checks on values the types say exist: fix the type
+- prefer the diff that removes more than it adds
+
+The thresholds are tight on purpose: cyclomatic complexity 10, nesting depth 3, four parameters,
+60 lines per function. When one trips, the answer is to split the logic, not raise the number.
+
+## 3. The agent doesn't grade its own work
+
+An agent that writes code and then reviews it in the same context tends to approve what it just
+reasoned its way into. Two things counter that:
+
+- **The Stop gate.** Claude can't end a turn while typecheck, lint, architecture rules, slop-check or
+  the related tests are failing. "Done" means verified, not claimed.
+- **A fresh reviewer.** `/staff-review` runs a separate, read-only subagent that never saw the
+  reasoning behind the change. It's told the author probably over-built and under-tested, and has to
+  confirm or refute that with evidence.
+
+## 4. The agent can't lower the bar
+
+When a check fails, the cheapest fix is sometimes to weaken the check: skip the test, add an
+`eslint-disable` or `oxlint-disable`, loosen `tsconfig`. So edits to any gate config need your approval, and slop-check
+fails the gate on new `.skip`/`.only`, suppressions without a written reason, and double casts.
+
+## 5. Remember why
+
+A rule without its reason can't be re-evaluated. After a model upgrade, is "no barrel files" still
+needed? Nobody knows, unless the rule recorded the problem it targeted and whether it worked.
+
+Every harness change gets an entry in `harness-log.md`: the observed problem, the change, the expected
+effect, the observed effect, and the model and date it applied to. Failed attempts stay in the log.
+`/harness-tune` reads it in full before proposing changes, so it doesn't retry what already failed.
+
+This follows Yu et al., [arXiv:2611.18856](https://arxiv.org/abs/2611.18856). They found that when a
+harness is carried over to a new model or benchmark, a memory of root cause → edit → predicted and
+observed outcome beat carrying the harness alone. Their strongest evidence is a paired coding study
+(9 of 10 runs improved); most other settings are single runs, so treat the effect as modest.
+
+## 6. Borrow, don't fork
+
+Good skills exist. Taking them whole is the mistake: several popular collections ship an entire
+workflow (brainstorm → plan → subagents → mandatory TDD), and two workflows in one session fight over
+which one runs. So this harness takes individual skills that fill a specific gap, pins each to an
+exact upstream commit, reads them before adopting them, and fetches them from their authors rather
+than copying them in. Updating means reading the diff of instructions your agent will follow.
+
+## 7. One setup, everywhere
+
+The same standards, hooks and reviewer run in every project. What varies lives in thin, explicit
+layers: a short per-project `CLAUDE.md` for layout and gotchas, and stack packs whose rules load only
+when matching files are touched. A project can override a standard in its own `CLAUDE.md`; it can't
+quietly drift from the rest.

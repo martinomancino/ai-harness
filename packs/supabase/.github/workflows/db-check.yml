@@ -1,0 +1,40 @@
+# Database checks for pull requests that touch Supabase (installed by the ai-harness supabase pack).
+# Squawk lints changed migrations; the advisors run against a fresh local database built from them.
+name: db-check
+on:
+  pull_request:
+    paths: ["supabase/**"]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  db-check:
+    name: migrations and advisors
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: latest # needs >= 2.81 for `db advisors`; pin to the version you develop with
+      - name: Start a local stack with the migrations applied
+        run: supabase start
+      - name: Migration lint + advisors
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/db-check.sh --base "origin/${BASE_REF}"

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Re-vendor the third-party skills listed in vendor.tsv.
+# Fetch the third-party skills listed in vendor.tsv into vendor/ (gitignored).
 #
-#   scripts/vendor-skills.sh            fetch each skill at its pinned commit (restores pristine copies)
+#   scripts/vendor-skills.sh            fetch each skill at its pinned commit
 #   scripts/vendor-skills.sh --latest   move every repo to its current default-branch commit and update vendor.tsv
 #
-# Each skill is copied verbatim into <destination>/.claude/skills/<skill>/. If the skill folder has no
-# licence file, the upstream repo's LICENSE is copied in (MIT/Apache require the notice to travel with copies).
-# Afterwards: review `git diff`, add a harness-log entry, commit.
-# Bash 3.2-compatible (macOS default shell).
+# The skills are not committed to this repo: they belong to their authors and are fetched from them,
+# unchanged, at the commit vendor.tsv pins. install.sh runs this automatically when vendor/ is
+# missing or vendor.tsv has changed. If a skill folder ships no licence file, the upstream repo's
+# LICENSE is copied in, because MIT and Apache require the notice to travel with copies.
+# Needs git and network access to github.com. Bash 3.2-compatible (macOS default shell).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,18 +18,16 @@ latest=false
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 new_tsv="$tmp/vendor.tsv"
+out="$tmp/vendor"
 
 checkout() { # repo sha -> prints local dir
   local repo=$1 sha=$2 dir
-  dir="$tmp/$(printf '%s' "$repo" | tr '/' '_')"
+  dir="$tmp/src/$(printf '%s' "$repo" | tr '/' '_')"
   if [ ! -d "$dir" ]; then
     git init -q "$dir"
     git -C "$dir" remote add origin "https://github.com/$repo.git"
-    if $latest; then
-      git -C "$dir" fetch -q --depth 1 origin HEAD
-    else
-      git -C "$dir" fetch -q --depth 1 origin "$sha"
-    fi
+    if $latest; then git -C "$dir" fetch -q --depth 1 origin HEAD
+    else git -C "$dir" fetch -q --depth 1 origin "$sha"; fi
     git -C "$dir" checkout -q FETCH_HEAD
   fi
   printf '%s' "$dir"
@@ -42,8 +41,7 @@ while IFS= read -r line; do
   src="$dir/$path"
   [ -f "$src/SKILL.md" ] || { echo "error: $repo@$head_sha has no $path/SKILL.md" >&2; exit 1; }
 
-  target="$dest/.claude/skills/$skill"
-  rm -rf "$target"
+  target="$out/$dest/.claude/skills/$skill"
   mkdir -p "$target"
   cp -R "$src/." "$target/"
   if ! ls "$target" | grep -qi '^licen[cs]e'; then
@@ -58,5 +56,10 @@ while IFS= read -r line; do
   printf '  %-34s %s@%s\n' "$skill" "$repo" "${head_sha:0:8}"
 done <vendor.tsv
 
+# Swap in only after every fetch succeeded, so a failed run never leaves a half-filled vendor/.
 cp "$new_tsv" vendor.tsv
-echo "Done. Review with: git diff --stat && git diff vendor.tsv"
+rm -rf vendor
+mv "$out" vendor
+git hash-object vendor.tsv >vendor/.stamp
+$latest && echo "vendor.tsv updated. Review the skills you'll be installing: git diff vendor.tsv, then read vendor/."
+exit 0

@@ -31,6 +31,15 @@ Review in this order, and stop adding findings once you have the 15 most importa
 
 Treat the slop-check output in your prompt as leads, not verdicts: confirm each one in the code.
 
+If you're given earlier findings and the author's responses (a /build-review round), first rule on
+each one: resolved, not resolved, dispute accepted, or dispute rejected, with the reason. Accept a
+dispute when its evidence holds; don't re-raise it in other words. Then review the change as it is now,
+including anything the fixes broke.
+
+If `.claude/lessons/reviews.md` exists, read its last ~200 lines before you start: they are your
+earlier reviews of this repo. When a finding matches one you've reported before, mark it
+"(recurring)": recurring findings get promoted to checks.
+
 Output exactly this, no preamble and no praise:
 
 **Verdict:** ship | ship after fixes | rethink (one sentence why)

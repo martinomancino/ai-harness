@@ -17,15 +17,15 @@ const LIMITS = { addedLines: 400, changedFiles: 15, tinyFile: 15, casts: 3, defe
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /^(dist\/|coverage\/|supabase\/migrations\/)|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json)$/;
-const GATE_CONFIGS = /^(eslint\.config\.\w+|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
+const GATE_CONFIGS = /^(eslint\.config\.\w+|\.oxlintrc\.json|\.squawk\.toml|pnpm-workspace\.yaml|\.github\/dependabot\.yml|lefthook\.ya?ml|scripts\/db-check\.sh|tsconfig[\w.]*\.json|knip\.json|\.dependency-cruiser\.cjs|vitest\.config\.\w+|scripts\/slop-check\.mjs|\.github\/workflows\/.*|\.claude\/settings\.json|\.claude\/(hooks|skills|agents|rules)\/.*|CLAUDE\.md)$/;
 const HARNESS_LOG = ".claude/harness-log.md";
 
 // Line rules run on every added line. scope: "src" (non-test), "test", or "any".
 const LINE_RULES = [
   { level: "error", scope: "test", re: /\b(it|test|describe)\.only\s*\(/, msg: "focused test (.only) — remove it" },
   { level: "error", scope: "test", re: /\b(it|test|describe)\.(skip|todo)\s*\(|\bx(it|describe)\s*\(/, msg: "test disabled (.skip/.todo) — fix the code or the test instead" },
-  { level: "error", scope: "any", re: /eslint-disable(?!.*\s--\s+\S)/, msg: "eslint-disable without `-- reason`" },
-  { level: "error", scope: "any", re: /\/\*\s*eslint-disable\s*\*\//, msg: "blanket eslint-disable for the whole file" },
+  { level: "error", scope: "any", re: /(eslint|oxlint)-disable(?!.*\s--\s+\S)/, msg: "lint suppression without `-- reason`" },
+  { level: "error", scope: "any", re: /\/\*\s*(eslint|oxlint)-disable\s*\*\//, msg: "blanket lint suppression for the whole file" },
   { level: "error", scope: "src", re: /\bas\s+unknown\s+as\b/, msg: "double cast (as unknown as) — fix the types" },
   { level: "warn", scope: "any", re: /\b(TODO|FIXME|HACK|XXX)\b(?!.*(https?:\/\/|#\d+))/, msg: "TODO without an issue link" },
   { level: "warn", scope: "any", re: /^\s*\/\/\s*(const|let|var|if|for|while|return|await|import|export|function|class)\b|^\s*\/\/.*[;{]\s*$/, msg: "looks like commented-out code" },
@@ -35,6 +35,58 @@ const LINE_RULES = [
   { level: "warn", scope: "test", re: /\b(vi|jest)\.mock\(\s*["'`](\.{1,2}\/|@\/|src\/)/, msg: "mocks our own module — test through the real code, mock only process boundaries" },
   { level: "warn", scope: "test", re: /toMatch(Inline)?Snapshot\(/, msg: "snapshot assertion — assert the behaviour that matters instead" },
 ];
+
+// Secrets: checked on every changed file (code, config, docs, SQL), not just source.
+// The value is never printed. A line containing "slop-check: allow-secret" is downgraded to a
+// warning, for obviously fake test values; the marker itself is visible to reviewers.
+const SECRET_RULES = [
+  { name: "Anthropic API key", re: /sk-ant-[A-Za-z0-9_-]{20,}/ },
+  { name: "OpenAI API key", re: /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/ },
+  { name: "Stripe live key", re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/ },
+  { name: "Paddle live key", re: /\bpdl_live_[A-Za-z0-9_]{16,}/ },
+  { name: "AWS access key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { name: "GitHub token", re: /\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{50,}/ },
+  { name: "Slack token", re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/ },
+  { name: "Supabase secret key", re: /\bsb_secret_[A-Za-z0-9_-]{20,}/ },
+  { name: "private key", re: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/ },
+];
+const JWT = /eyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g;
+const SECRET_SKIP = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|^scripts\/slop-check\.mjs$/;
+const ENV_FILE = /(^|\/)\.env(\.[\w-]+)?$/;
+
+function jwtRole(payload) {
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")).role;
+  } catch {
+    return undefined;
+  }
+}
+
+function findSecret(text) {
+  const rule = SECRET_RULES.find((r) => r.re.test(text));
+  if (rule) return rule.name;
+  for (const m of text.matchAll(JWT)) if (jwtRole(m[1]) === "service_role") return "Supabase service-role JWT";
+  return null;
+}
+
+function checkSecrets(path, f, out) {
+  if (SECRET_SKIP.test(path)) return;
+  if (ENV_FILE.test(path) && !/\.env\.example$/.test(path) && f.status !== "D") {
+    out.push({ level: "error", where: path, msg: "env file in the change — keep it out of git (only .env.example belongs there)" });
+  }
+  for (const { line, text } of f.added) {
+    const name = findSecret(text);
+    if (!name) continue;
+    const allowed = text.includes("slop-check: allow-secret");
+    out.push({
+      level: allowed ? "warn" : "error",
+      where: `${path}:${line}`,
+      msg: allowed
+        ? `${name} marked as allowed — make sure it's a fake value`
+        : `possible ${name} — never commit real credentials; rotate it if it was real`,
+    });
+  }
+}
 
 function parseArgs(argv) {
   const args = { base: null, quiet: false, report: false };
@@ -179,9 +231,15 @@ function checkDiffShape(files, out) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (tryGit("rev-parse", "--git-dir") === null) {
+    console.log("slop-check: not a git repository, nothing to compare");
+    process.exit(0);
+  }
   const base = resolveBase(args.base);
-  const files = new Map([...collectChanges(base?.sha)].filter(([p]) => !IGNORE.test(p)));
+  const all = collectChanges(base?.sha);
   const findings = [];
+  for (const [path, f] of all) checkSecrets(path, f, findings);
+  const files = new Map([...all].filter(([p]) => !IGNORE.test(p)));
   for (const [path, f] of files) {
     if (SOURCE.test(path) && path !== "scripts/slop-check.mjs") checkLines(path, f, findings);
     checkFile(path, f, findings);

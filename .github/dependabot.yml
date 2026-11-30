@@ -1,0 +1,21 @@
+# Keeps this repo's own pinned actions and the test fixture's tool versions current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/core", "/packs/supabase"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: "/test/fixture"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      tools:
+        patterns: ["*"]

@@ -43,3 +43,45 @@ Format:
   - Expected: fewer "not what I meant" rewrites after `/grill-me`; bug fixes land with a red-then-green loop shown; `/staff-review` finds fewer RLS/index issues in Supabase repos.
   - Observed:
   - Status: active
+
+## H-5: The same correction has to be given more than once; review findings are forgotten after each review
+- Seen: 2026-11, Claude Opus 5.5. Evidence: Claude Code's auto memory is machine-local, prose-only, and not loaded into subagents; `/staff-review` output was never kept.
+- Attempt 2026-11-28: hooks capture corrections (UserPromptSubmit) and staff-review findings (SubagentStop) into `.claude/lessons/` (gitignored); SessionStart reminds at 5+ items; `/harness-tune` with no argument clusters them with auto-memory feedback and PR review comments and promotes clusters seen twice or more to checks.
+  - Expected: a correction given twice gets promoted within one harvest; repeat rate of promoted clusters drops to near zero in later reviews (check the "(recurring)" marks in reviews.md).
+  - Observed:
+  - Status: active
+
+## H-6: Changes reach the user unreviewed, or the review and its fixes need manual back-and-forth
+- Seen: 2026-11, Claude Opus 5.5. Evidence: executor/critic loop used successfully in OpenCode; `/staff-review` required the user to relay findings by hand.
+- Attempt 2026-11-29: `executor` agent gated by stop-verify through a frontmatter Stop hook; `/build-review` loops it against a fresh staff-reviewer per round, with disputes, a 3-round cap and an optional 3-critic panel.
+  - Expected: most well-specified tasks approved within 2 rounds; disputes upheld twice are rare and genuinely ambiguous; `/staff-review` after a `/build-review` finds no Blockers.
+  - Observed:
+  - Status: active
+
+## H-7: Agent can install hallucinated or freshly-compromised packages without a prompt
+- Seen: 2026-11, harness audit. Evidence: only `pnpm add` asked; `pnpm i <pkg>`, `npx`, `npm i` ran unprompted under sandbox auto-allow; sandbox egress allowed github.com, and `git -C . push` bypassed the push rule.
+- Attempt 2026-11-29: ask rules for every install/one-off-run form, `git -C * push *` and `git remote *`; sandbox egress limited to registry.npmjs.org; pnpm `minimumReleaseAge: 10080`; Dependabot 7-day cooldown.
+  - Expected: no dependency enters a project without an approval prompt; no install of a version younger than 7 days.
+  - Observed:
+  - Status: active
+
+## H-8: Credentials committed by the agent (pasted to make an example run, or `git add -A` on an env file)
+- Seen: general failure mode of coding agents; nothing in the harness checked written secrets.
+- Attempt 2026-11-29: slop-check errors on known key formats in any file, service-role JWTs (decoded) and env files; Betterleaks on PR commits in CI; push protection recommended.
+  - Expected: zero real credentials reach a remote; false positives on fake test values handled with the visible allow marker.
+  - Observed:
+  - Status: active
+
+## H-9: Database standards (safe migrations, RLS, indexed foreign keys) were prose only
+- Seen: 2026-11, harness audit. Evidence: the Stop gate looked only at .ts files.
+- Attempt 2026-11-29: Supabase pack `db-check.sh` (Squawk + `supabase db advisors`) run by the gate on .sql changes and in a pack CI workflow.
+  - Expected: no locking or breaking migration and no RLS-off table reaches main.
+  - Observed:
+  - Status: active
+
+## H-10: Toolchain drift (ESLint 9 end-of-life; TypeScript 7 released)
+- Seen: 2026-11, harness audit.
+- Attempt 2026-11-29: Oxlint type-aware (tsgolint) replaces ESLint + typescript-eslint; `tsc` is TypeScript 7 with TypeScript 6 aliased as `typescript` for tools that need the API (dependency-cruiser). Dependabot on the harness repo keeps tool versions current.
+  - Expected: Stop gate at least as strict with faster runs; drift caught by Dependabot PRs rather than audits.
+  - Observed:
+  - Status: active

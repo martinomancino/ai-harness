@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stop: the gate Claude must pass before it can finish a turn.
-# Scoped to changed TypeScript files, skipped when nothing changed since the last pass.
+# Runs only what the change touches: slop-check (incl. secrets) on any change, the TypeScript
+# checks when .ts files changed, and the database checks (if the Supabase pack is installed)
+# when .sql files changed. Skipped when nothing changed since the last pass.
 # Exit 2 blocks the stop and shows stderr to Claude. After 3 failed retries it gives up
 # with exit 1 (shown to you, not to Claude) so it can never loop forever.
 set -uo pipefail
@@ -10,10 +12,15 @@ cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 git_dir=$(git rev-parse --git-dir 2>/dev/null) || exit 0
 
 # Bash 3.2-compatible (macOS default shell): no mapfile, no GNU-only flags.
-changed=()
+changed=() ts=() sql=()
 while IFS= read -r f; do
-  [ -f "$f" ] && changed+=("$f")
-done < <({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | grep -E '\.(ts|tsx|mts|cts)$' | sort -u)
+  [ -f "$f" ] || continue
+  changed+=("$f")
+  case "$f" in
+    *.ts | *.tsx | *.mts | *.cts) ts+=("$f") ;;
+    *.sql) sql+=("$f") ;;
+  esac
+done < <({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
 [ "${#changed[@]}" -eq 0 ] && exit 0
 
 # Skip if the working tree is identical to the last state that passed.
@@ -32,11 +39,16 @@ check() {
   fi
 }
 
-check "typecheck" pnpm -s typecheck
-check "lint" pnpm exec eslint --no-warn-ignored --max-warnings=0 "${changed[@]}"
-check "architecture" pnpm -s arch
 check "slop-check" node scripts/slop-check.mjs --quiet
-check "tests" pnpm exec vitest related --run --passWithNoTests --allowOnly=false "${changed[@]}"
+if [ "${#ts[@]}" -gt 0 ]; then
+  check "typecheck" pnpm -s typecheck
+  check "lint" pnpm exec oxlint --type-aware --deny-warnings "${ts[@]}"
+  check "architecture" pnpm -s arch
+  check "tests" pnpm exec vitest related --run --passWithNoTests --allowOnly=false "${ts[@]}"
+fi
+if [ "${#sql[@]}" -gt 0 ] && [ -f scripts/db-check.sh ]; then
+  check "database" bash scripts/db-check.sh "${sql[@]}"
+fi
 
 attempts_file="$git_dir/claude-verify-attempts"
 if [ -z "$failures" ]; then

@@ -12,16 +12,17 @@
       "Bash(pnpm verify *)",
       "Bash(pnpm format *)",
       "Bash(pnpm format:check *)",
-      "Bash(pnpm exec eslint *)",
       "Bash(pnpm exec vitest *)",
       "Bash(pnpm exec prettier *)",
       "Bash(node scripts/slop-check.mjs *)",
       "Bash(gh pr view *)",
       "Bash(gh pr diff *)",
-      "Bash(gh issue view *)"
+      "Bash(gh issue view *)",
+      "Bash(pnpm exec oxlint *)",
+      "Bash(pnpm exec tsc *)"
     ],
     "ask": [
-      "Edit(eslint.config.mjs)",
+      "Edit(.oxlintrc.json)",
       "Edit(tsconfig*.json)",
       "Edit(knip.json)",
       "Edit(.dependency-cruiser.cjs)",
@@ -29,14 +30,33 @@
       "Edit(package.json)",
       "Edit(scripts/slop-check.mjs)",
       "Edit(.github/workflows/**)",
-      "Bash(pnpm add *)",
       "Bash(supabase db push *)",
       "Bash(supabase db reset *)",
       "Bash(supabase db query --linked *)",
       "Bash(supabase db pull --linked *)",
       "Bash(supabase migration repair *)",
       "Bash(railway up *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Edit(.squawk.toml)",
+      "Edit(pnpm-workspace.yaml)",
+      "Edit(.github/dependabot.yml)",
+      "Edit(lefthook.yml)",
+      "Edit(scripts/db-check.sh)",
+      "Edit(.npmrc)",
+      "Bash(pnpm add *)",
+      "Bash(pnpm i *)",
+      "Bash(pnpm install *)",
+      "Bash(pnpm update *)",
+      "Bash(pnpm up *)",
+      "Bash(pnpm dlx *)",
+      "Bash(pnpx *)",
+      "Bash(npx *)",
+      "Bash(npm *)",
+      "Bash(yarn *)",
+      "Bash(bun *)",
+      "Bash(bunx *)",
+      "Bash(git -C * push *)",
+      "Bash(git remote *)"
     ],
     "deny": [
       "Read(.env)",
@@ -52,12 +72,22 @@
     "enabled": true,
     "autoAllowBashIfSandboxed": true,
     "filesystem": {
-      "denyRead": ["~/.ssh", "~/.aws", "~/.config/gh", "~/.supabase"]
+      "denyRead": [
+        "~/.ssh",
+        "~/.aws",
+        "~/.config/gh",
+        "~/.supabase"
+      ]
     },
     "network": {
-      "allowedDomains": ["registry.npmjs.org", "github.com", "*.githubusercontent.com"]
+      "allowedDomains": [
+        "registry.npmjs.org"
+      ]
     },
-    "excludedCommands": ["supabase *", "docker *"]
+    "excludedCommands": [
+      "supabase *",
+      "docker *"
+    ]
   },
   "hooks": {
     "PostToolUse": [
@@ -79,6 +109,39 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-verify.sh",
             "timeout": 300
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/capture-lesson.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/capture-review.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lessons-reminder.sh",
+            "timeout": 10
           }
         ]
       }

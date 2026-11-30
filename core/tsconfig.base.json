@@ -1,5 +1,6 @@
 {
   // Extend this from your tsconfig.json: { "extends": "./tsconfig.base.json", "include": ["src"] }
+  // TypeScript 6+ no longer loads @types packages automatically: set "types" there, e.g. ["node"].
   "compilerOptions": {
     "target": "ES2023",
     "module": "NodeNext",

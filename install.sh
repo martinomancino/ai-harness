@@ -48,25 +48,36 @@ else
   manifest="$root/.claude/ai-harness.manifest"
 fi
 
+# 0. Third-party skills are fetched from their authors, not committed here.
+if [ "$(cat "$here/vendor/.stamp" 2>/dev/null)" != "$(git hash-object "$here/vendor.tsv")" ]; then
+  echo "Fetching third-party skills pinned in vendor.tsv..."
+  "$here/scripts/vendor-skills.sh" || { echo "error: could not fetch skills (needs git and github.com)" >&2; exit 1; }
+fi
+v="$here/vendor"
+
 # 1. Stage exactly what should exist under $root.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [ "$mode" = user ]; then
   mkdir -p "$stage/skills" "$stage/agents" "$stage/rules"
-  cp -R "$here/core/.claude/skills/." "$stage/skills/"
+  for unit in core ${packs[@]+$(printf 'packs/%s ' "${packs[@]}")}; do
+    for d in "$here/$unit" "$v/$unit"; do
+      [ -d "$d/.claude/skills" ] && cp -R "$d/.claude/skills/." "$stage/skills/"
+    done
+  done
   cp -R "$here/core/.claude/agents/." "$stage/agents/"
   cp "$here/core/.claude/rules/standards.md" "$stage/rules/"
-  for pack in ${packs[@]+"${packs[@]}"}; do
-    [ -d "$here/packs/$pack/.claude/skills" ] && cp -R "$here/packs/$pack/.claude/skills/." "$stage/skills/"
-  done
 else
-  cp -R "$here/core/." "$stage/"
-  for pack in ${packs[@]+"${packs[@]}"}; do cp -R "$here/packs/$pack/." "$stage/"; done
+  for unit in core ${packs[@]+$(printf 'packs/%s ' "${packs[@]}")}; do
+    for d in "$here/$unit" "$v/$unit"; do
+      [ -d "$d" ] && cp -R "$d/." "$stage/"
+    done
+  done
   $lean && rm -rf "$stage/.claude/skills" "$stage/.claude/agents" "$stage/.claude/rules/standards.md"
 fi
 
 # Copied only when absent: these get edited per project.
-per_project='^(CLAUDE\.md|\.claude/settings\.json|\.claude/harness-log\.md|eslint\.config\.mjs|\.dependency-cruiser\.cjs|knip\.json|\.github/workflows/verify\.yml)$'
+per_project='^(CLAUDE\.md|\.claude/settings\.json|\.claude/harness-log\.md|\.oxlintrc\.json|\.dependency-cruiser\.cjs|knip\.json|\.squawk\.toml|\.github/dependabot\.yml|\.github/workflows/[^/]+\.yml)$'
 
 # 2. Copy. Skill folders are replaced wholesale so files removed upstream disappear too.
 created=() updated=() kept=() removed=() owned=()
@@ -119,15 +130,32 @@ printf '%s\n' ${owned[@]+"${owned[@]}"} >"$manifest"
 script_report=""
 if [ "$mode" = project ]; then
   chmod +x "$root/.claude/hooks/"*.sh
+  # Supply chain: pnpm refuses package versions published less than 7 days ago. Most malicious
+  # releases are caught and pulled well within that window.
   if [ -f "$root/package.json" ]; then
-    script_report=$(node - "$root/package.json" <<'EOF'
+    ws="$root/pnpm-workspace.yaml"
+    if [ ! -f "$ws" ]; then
+      printf '# ai-harness: refuse package versions younger than 7 days (supply-chain cooldown)\nminimumReleaseAge: 10080\n' >"$ws"
+      created+=("pnpm-workspace.yaml (7-day package cooldown)")
+    elif ! grep -Eq '^minimumReleaseAge:' "$ws"; then
+      printf '\n# ai-harness: refuse package versions younger than 7 days (supply-chain cooldown)\nminimumReleaseAge: 10080\n' >>"$ws"
+      updated+=("pnpm-workspace.yaml: added 7-day package cooldown")
+    fi
+  fi
+  # Raw lessons can contain pasted secrets or private notes: keep them out of git.
+  if ! grep -qxF '.claude/lessons/' "$root/.gitignore" 2>/dev/null; then
+    printf '\n# ai-harness: raw lessons captured by hooks (triaged by /harness-tune)\n.claude/lessons/\n' >>"$root/.gitignore"
+    created+=(".gitignore: added .claude/lessons/")
+  fi
+  if [ -f "$root/package.json" ]; then
+    script_report=$(node - "$root/package.json" ${packs[@]+"${packs[@]}"} <<'EOF'
 const fs = require("fs");
-const file = process.argv[2];
+const [file, ...packs] = process.argv.slice(2);
 const raw = fs.readFileSync(file, "utf8");
 const pkg = JSON.parse(raw);
 const want = {
   typecheck: "tsc -p tsconfig.json",
-  lint: "eslint . --max-warnings=0",
+  lint: "oxlint --type-aware --deny-warnings --report-unused-disable-directives src",
   format: "prettier --write src",
   "format:check": "prettier --check src",
   test: "vitest run",
@@ -137,6 +165,8 @@ const want = {
   slop: "node scripts/slop-check.mjs",
   verify: "pnpm typecheck && pnpm lint && pnpm arch && pnpm deadcode && pnpm test && pnpm slop",
 };
+// Naming squawk in the script fails fast if it isn't installed, and tells Knip the dependency is used.
+if (packs.includes("supabase")) want["db:check"] = "squawk --version >/dev/null && bash scripts/db-check.sh";
 pkg.scripts ??= {};
 const added = [], differs = [];
 for (const [name, cmd] of Object.entries(want)) {
@@ -179,6 +209,11 @@ if $lean && [ ! -f "$claude_home/rules/standards.md" ]; then
 fi
 echo "Next:"
 command -v jq >/dev/null || echo "  - install jq (the hooks need it): brew install jq"
-echo "  - pnpm add -D typescript eslint @eslint/js typescript-eslint prettier knip dependency-cruiser vitest @types/node"
+echo "  - pnpm add -D oxlint oxlint-tsgolint prettier knip dependency-cruiser vitest @types/node \\"
+echo "      @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6"
+echo "    (tsc is TypeScript 7; tools that need the compiler API get TypeScript 6 under the typescript name)"
+for pack in ${packs[@]+"${packs[@]}"}; do
+  [ "$pack" = supabase ] && echo "  - pnpm add -D squawk-cli   (migration linter for the Supabase pack)"
+done
 echo "  - fill in CLAUDE.md, adjust .dependency-cruiser.cjs paths and knip.json entry"
 echo "  - pnpm verify, then commit"
