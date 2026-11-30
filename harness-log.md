@@ -153,3 +153,10 @@ Format:
   - Expected: fewer promoted checks revised or removed for false positives; every new check entry carries probe numbers.
   - Observed:
   - Status: active
+
+## H-17: The gate ran tests differently from the project
+- Seen: 2026-11-30, a Medusa project. Evidence: the Stop gate called `jest --findRelatedTests` directly, without the `TEST_TYPE` and `NODE_OPTIONS` the project's scripts set, so integration tests needing a database were picked up and failed in setup; Claude correctly refused to edit the Jest config to get past it.
+- Attempt 2026-11-30: related tests run through the package's `test:unit` or `test` script with its env and flags; scripts that aren't a single Jest/Vitest command are skipped, not guessed.
+  - Expected: no gate failures caused by test setup rather than code; integration tests stay out of the gate wherever the project's fast script excludes them.
+  - Observed:
+  - Status: active

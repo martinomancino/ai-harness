@@ -84,7 +84,7 @@ project's own config. In a monorepo each package's files are checked with that p
 | slop-check | always, in git repos | the edited files' added lines, against the main branch |
 | typecheck | an edited `.ts/.tsx` has a `tsconfig.json` above it and `tsc` is installed | whole program, but **only errors in edited files count** |
 | lint | the project declares Oxlint (type-aware if `oxlint-tsgolint` is installed), else ESLint, else Biome | edited files |
-| tests | the project declares Vitest (`vitest related --allowOnly=false`) or Jest (`--findRelatedTests`) | tests that import the edited files |
+| tests | the project declares Vitest or Jest; run [like its own test script](#tests-run-the-projects-way) | tests that import the edited files |
 | Python lint | `ruff` is configured (`ruff.toml`, `.ruff.toml` or `[tool.ruff]`) and installed | edited `.py` files |
 | migrations | the Supabase pack is installed and a file under `supabase/migrations/` was edited | edited migrations |
 
@@ -96,6 +96,19 @@ Two choices make it safe to run in every repo:
   session. The typecheck runs on the whole program (a type error can surface far from its cause) but
   reports only errors located in files Claude edited. A config-level error with no file location
   still fails.
+
+### Tests run the project's way
+
+How a project runs its tests can decide which tests run and whether they can run at all. Medusa, for
+example, sets `TEST_TYPE` and `NODE_OPTIONS` in its scripts, and its Jest config picks unit or
+integration tests from `TEST_TYPE`. So the gate runs related tests through the package's own
+`test:unit` script, else its `test` script, keeping that script's environment variables and flags and
+adding the related-test options (`--findRelatedTests` for Jest; `vitest related --run` for Vitest).
+A project whose fast script runs only unit tests gets only unit tests in the gate; integration tests
+that need a database stay with that project's own integration command and CI.
+
+When the script is more than a single Jest or Vitest command (`turbo run test`, several commands
+chained), the gate skips the tests rather than guess. With no test script, it calls the runner directly.
 
 State (the edited-files list, the last passing stamp, retry counts) lives in
 `~/.claude/ai-harness/state/` and is pruned after a week.
