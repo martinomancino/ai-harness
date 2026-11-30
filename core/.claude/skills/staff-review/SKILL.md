@@ -16,8 +16,8 @@ Extra focus from the author, if any: $ARGUMENTS
 
 ## Deterministic signals
 
-!`node scripts/slop-check.mjs --report`
+!`[ -f scripts/slop-check.mjs ] && node scripts/slop-check.mjs --report || echo "slop-check is not installed in this repo; review without it."`
 
 ## Changed files
 
-!`git status --short`
+!`git status --short 2>/dev/null || echo "not a git repository"`

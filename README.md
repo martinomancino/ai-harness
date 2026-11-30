@@ -1,21 +1,39 @@
 # ai-harness
 
 One Claude Code setup for every project: simple, solid code, checked by tools rather than promises.
-This repo is the canonical copy. Projects get it through `install.sh`, and re-running the installer
+This repo is the canonical copy. `install.sh` puts it on your machine and into projects; re-running it
 updates them.
 
+## Install
+
+**Once per machine.** Skills, the reviewer agent and the standards go into `~/.claude`, so they work in
+every project you open with Claude Code on this machine:
+
 ```bash
-./install.sh ~/code/fiaby supabase react     # core + Supabase pack + React pack
-./install.sh ~/code/dentalflow supabase
-./install.sh ~/code/nursery-sync              # core only
+./install.sh --user supabase react
 ```
 
-Packs: `supabase` (Supabase/Postgres repos), `react` (repos with a React UI). Needs `jq` and Node 18+.
+**Once per project.** Enforcement has to live in the repo, because it runs the repo's own tools:
+hooks, settings, lint/architecture/dead-code configs, CI, slop-check, and the pack rules:
+
+```bash
+./install.sh ~/code/fiaby --lean supabase react
+./install.sh ~/code/dentalflow --lean supabase
+./install.sh ~/code/nursery-sync --lean
+```
+
+Drop `--lean` for a repo you also use from Claude Code on the web: cloud sessions don't read
+`~/.claude` from your machine, so that repo needs its own copy of the skills, agent and standards.
+(If both are installed, the machine's skills win on name clashes, and the standards load twice.)
+
+Packs: `supabase` (Supabase/Postgres repos), `react` (repos with a React UI). Installing a pack's skills
+machine-wide is safe: they only trigger on matching work. The pack *rules* stay per project, because
+their file filters (`*.sql`, `*.tsx`) are only documented for project rules. Needs `jq` and Node 18+.
 
 ## Layout
 
 ```text
-install.sh                  installs core + chosen packs into a project
+install.sh                  --user: into ~/.claude; <project> [--lean]: into a repo
 vendor.tsv                  third-party skills: source repo, path, pinned commit
 scripts/vendor-skills.sh    re-fetches them at the pinned commit, or --latest to update
 core/                       goes into every project
@@ -33,15 +51,16 @@ packs/supabase/             rules (loads on SQL/db files) + 2 Supabase skills
 packs/react/                rules (loads on .tsx/.jsx) + 3 UI skills
 ```
 
-**What the installer overwrites.** Shared files (standards, hooks, reviewer agent, every skill folder it
-ships, slop-check, tsconfig.base, pack rules) are always replaced, so all projects stay identical
-to this repo. Per-project files (CLAUDE.md, settings.json, harness-log, ESLint/dependency-cruiser/Knip
-configs, CI) are only created when missing. Your own skills in `.claude/skills/` are never touched.
-Nothing is committed: check `git diff` in the project.
+**What the installer overwrites.** Files the harness owns (standards, hooks, reviewer agent, the skill
+folders it ships, slop-check, tsconfig.base, pack rules) are always replaced, and anything it stopped
+shipping is removed, tracked in `ai-harness.manifest`. Per-project files (CLAUDE.md, settings.json,
+harness-log, ESLint/dependency-cruiser/Knip configs, CI) are only created when missing. Your own
+skills, agents, rules and `~/.claude/settings.json` are never touched. Nothing is committed: check
+`git diff` in the project.
 
 ## First install in a project
 
-1. `./install.sh <project> [packs]`, then add the dev dependencies it prints.
+1. `./install.sh <project> --lean [packs]`, then add the dev dependencies it prints.
 2. Fill in `CLAUDE.md`. Set real folder paths in `.dependency-cruiser.cjs` and the entry file in `knip.json`.
    In `tsconfig.json`: `"extends": "./tsconfig.base.json"`.
 3. Run `pnpm verify`. Fix or baseline what it finds **before** relying on the hooks, or every session
@@ -99,7 +118,8 @@ scripts/vendor-skills.sh --latest    # moves every skill to upstream HEAD, rewri
 git diff                             # read what changed: skills are instructions your agent will follow
 ```
 
-Keep what you trust, add a harness-log entry, commit, then re-run `install.sh` on each project.
+Keep what you trust, add a harness-log entry, commit, then re-run `./install.sh --user` and the
+project installs.
 `scripts/vendor-skills.sh` with no flag restores the pinned versions.
 
 ## What enforces what
@@ -129,7 +149,7 @@ is wrong for a repo, change it through `/harness-tune` with a log entry, not mid
 
 | File | Scope |
 | --- | --- |
-| `.claude/rules/standards.md` | Every project, any stack. Change it here, then re-install everywhere |
+| `standards.md` (`~/.claude/rules/`, or the project's `.claude/rules/`) | Every project, any stack. Change it here, then re-install |
 | `.claude/rules/supabase.md`, `react.md` | Projects with that pack; load only when matching files are touched |
 | `CLAUDE.md` | This repo only. Wins over the standards when they conflict |
 

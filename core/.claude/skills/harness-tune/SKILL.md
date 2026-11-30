@@ -8,7 +8,7 @@ argument-hint: "[what went wrong, or 'model changed to <name>']"
 You maintain this repo's AI coding harness. Trigger: $ARGUMENTS
 
 Read `.claude/harness-log.md` in full first. It records why each rule exists, what it was expected
-to do, and what happened. Then read `.claude/rules/`, CLAUDE.md, `vendor.tsv` (if present), `.claude/settings.json`, `.claude/hooks/`,
+to do, and what happened. Then read the rules (`.claude/rules/`, and `~/.claude/rules/standards.md` if the harness is installed per machine), CLAUDE.md, `vendor.tsv` (if present), `.claude/settings.json`, `.claude/hooks/`,
 `eslint.config.mjs`, `.dependency-cruiser.cjs`, and `scripts/slop-check.mjs`.
 
 1. **Diagnose.** State the root cause of the trigger as observed behaviour. Check whether it matches an

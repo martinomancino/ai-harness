@@ -1,71 +1,126 @@
 #!/usr/bin/env bash
-# Install or update the harness in a project.
+# Install or update the harness.
 #
-#   ./install.sh <project-dir> [supabase] [react]
+#   ./install.sh --user [packs...]              skills, reviewer agent and standards into ~/.claude,
+#                                               available in every project on this machine
+#   ./install.sh <project> --lean [packs...]    a project's enforcement only: hooks, settings, configs,
+#                                               CI, slop-check, pack rules (use with --user)
+#   ./install.sh <project> [packs...]           everything into the project (works in cloud sessions too)
 #
-# Shared files (standards, hooks, reviewer, skills, slop-check) are always overwritten, so re-running
-# this updates a project to the current harness. Per-project files (CLAUDE.md, settings, harness log,
-# lint/arch/dead-code configs, CI) are only created when missing, never overwritten.
-# Missing package.json scripts are added; existing ones are left alone and reported.
-# Nothing is committed. Review with `git status` / `git diff` in the project afterwards.
-# Bash 3.2-compatible (macOS default shell).
+# Packs: supabase, react. Re-running updates. Files the harness owns are overwritten, and ones it no
+# longer ships are removed (tracked in ai-harness.manifest). Per-project files (CLAUDE.md, settings,
+# harness log, lint/arch/dead-code configs, CI) are only created when missing. Your own skills, agents
+# and rules are never touched. Nothing is committed. Bash 3.2-compatible (macOS default shell).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
-[ $# -ge 1 ] || usage
-target=$(cd "$1" 2>/dev/null && pwd) || { echo "error: $1 is not a directory" >&2; exit 1; }
-shift
-[ "$target" != "$here" ] || { echo "error: target is the harness repo itself" >&2; exit 1; }
-git -C "$target" rev-parse --git-dir >/dev/null 2>&1 || { echo "error: $target is not a git repository" >&2; exit 1; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 1; }
+is_pack() { case "$1" in */* | . | .. | "") return 1 ;; esac; [ -d "$here/packs/$1" ]; }
 
-sources=("$here/core")
-for pack in "$@"; do
-  [ -d "$here/packs/$pack" ] || { echo "error: unknown pack '$pack' (available: $(ls "$here/packs" | tr '\n' ' '))" >&2; exit 1; }
-  sources+=("$here/packs/$pack")
+mode="" root="" lean=false packs=()
+for arg in "$@"; do
+  case "$arg" in
+    --user) mode=user ;;
+    --lean) lean=true ;;
+    -h | --help) usage ;;
+    -*) echo "error: unknown option $arg" >&2; usage ;;
+    *)
+      if is_pack "$arg"; then packs+=("$arg")
+      elif [ -z "$mode" ]; then mode=project; root=$arg
+      else echo "error: unknown pack '$arg' (available: $(ls "$here/packs" | tr '\n' ' '))" >&2; exit 1; fi ;;
+  esac
 done
+[ -n "$mode" ] || usage
+claude_home=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+
+if [ "$mode" = user ]; then
+  $lean && { echo "error: --lean is for projects" >&2; exit 1; }
+  mkdir -p "$claude_home"
+  root=$(cd "$claude_home" && pwd)
+  skills_rel=skills
+  manifest="$root/ai-harness.manifest"
+else
+  arg_root=$root
+  root=$(cd "$arg_root" 2>/dev/null && pwd) || { echo "error: $arg_root is not a directory" >&2; exit 1; }
+  [ "$root" != "$here" ] || { echo "error: target is the harness repo itself" >&2; exit 1; }
+  git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || { echo "error: $root is not a git repository" >&2; exit 1; }
+  skills_rel=.claude/skills
+  manifest="$root/.claude/ai-harness.manifest"
+fi
+
+# 1. Stage exactly what should exist under $root.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+if [ "$mode" = user ]; then
+  mkdir -p "$stage/skills" "$stage/agents" "$stage/rules"
+  cp -R "$here/core/.claude/skills/." "$stage/skills/"
+  cp -R "$here/core/.claude/agents/." "$stage/agents/"
+  cp "$here/core/.claude/rules/standards.md" "$stage/rules/"
+  for pack in ${packs[@]+"${packs[@]}"}; do
+    [ -d "$here/packs/$pack/.claude/skills" ] && cp -R "$here/packs/$pack/.claude/skills/." "$stage/skills/"
+  done
+else
+  cp -R "$here/core/." "$stage/"
+  for pack in ${packs[@]+"${packs[@]}"}; do cp -R "$here/packs/$pack/." "$stage/"; done
+  $lean && rm -rf "$stage/.claude/skills" "$stage/.claude/agents" "$stage/.claude/rules/standards.md"
+fi
 
 # Copied only when absent: these get edited per project.
 per_project='^(CLAUDE\.md|\.claude/settings\.json|\.claude/harness-log\.md|eslint\.config\.mjs|\.dependency-cruiser\.cjs|knip\.json|\.github/workflows/verify\.yml)$'
 
-created=() updated=() kept=()
-record() { # rel-path existed-before? changed?
+# 2. Copy. Skill folders are replaced wholesale so files removed upstream disappear too.
+created=() updated=() kept=() removed=() owned=()
+record() { # path existed-before changed
   if [ "$2" = no ]; then created+=("$1"); elif [ "$3" = yes ]; then updated+=("$1"); fi
 }
-for src in "${sources[@]}"; do
-  # Skills: replace each shipped folder wholesale, so files removed upstream disappear too.
-  # Skills of your own that the harness doesn't ship are never touched.
-  for skill in "$src/.claude/skills"/*/; do
-    [ -d "$skill" ] || continue
-    rel=".claude/skills/$(basename "$skill")/"
-    dest="$target/$rel"
-    if [ ! -d "$dest" ]; then record "$rel" no no
-    elif diff -rq "$skill" "$dest" >/dev/null 2>&1; then record "$rel" yes no
-    else record "$rel" yes yes; fi
-    rm -rf "$dest"
-    mkdir -p "$dest"
-    cp -R "$skill." "$dest"
-  done
-  # Everything else, file by file.
-  while IFS= read -r rel; do
-    dest="$target/$rel"
-    if printf '%s' "$rel" | grep -Eq "$per_project" && [ -e "$dest" ]; then
-      cmp -s "$src/$rel" "$dest" || kept+=("$rel")
-      continue
-    fi
-    if [ ! -e "$dest" ]; then record "$rel" no no
-    elif cmp -s "$src/$rel" "$dest"; then record "$rel" yes no
-    else record "$rel" yes yes; fi
-    mkdir -p "$(dirname "$dest")"
-    cp "$src/$rel" "$dest"
-  done < <(cd "$src" && find . -type f ! -name '.DS_Store' ! -path './.claude/skills/*' | sed 's#^\./##' | sort)
+for skill in "$stage/$skills_rel"/*/; do
+  [ -d "$skill" ] || continue
+  rel="$skills_rel/$(basename "$skill")/"
+  dest="$root/$rel"
+  if [ ! -d "$dest" ]; then record "$rel" no no
+  elif diff -rq "$skill" "$dest" >/dev/null 2>&1; then record "$rel" yes no
+  else record "$rel" yes yes; fi
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  cp -R "$skill." "$dest"
+  owned+=("$rel")
 done
-chmod +x "$target/.claude/hooks/"*.sh
+while IFS= read -r rel; do
+  dest="$root/$rel"
+  if [ "$mode" = project ] && printf '%s' "$rel" | grep -Eq "$per_project"; then
+    if [ -e "$dest" ]; then cmp -s "$stage/$rel" "$dest" || kept+=("$rel"); continue; fi
+  else
+    owned+=("$rel")
+  fi
+  if [ ! -e "$dest" ]; then record "$rel" no no
+  elif cmp -s "$stage/$rel" "$dest"; then record "$rel" yes no
+  else record "$rel" yes yes; fi
+  mkdir -p "$(dirname "$dest")"
+  cp "$stage/$rel" "$dest"
+done < <(cd "$stage" && find . -type f ! -name '.DS_Store' ! -path "./$skills_rel/*" | sed 's#^\./##' | sort)
 
-# package.json scripts: add the ones the hooks and CI call, if missing.
+# 3. Remove what a previous install put here but this one no longer ships.
+if [ -f "$manifest" ]; then
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    case "$old" in /* | *..*) continue ;; esac # never follow odd paths
+    if ! printf '%s\n' ${owned[@]+"${owned[@]}"} | grep -Fxq "$old"; then
+      [ -e "$root/$old" ] && { rm -rf "${root:?}/$old"; removed+=("$old"); }
+    fi
+  done <"$manifest"
+fi
+if [ "$mode" = project ]; then # tidy folders emptied by removals
+  for d in "$root/.claude/skills" "$root/.claude/agents"; do [ -d "$d" ] && rmdir "$d" 2>/dev/null || true; done
+fi
+mkdir -p "$(dirname "$manifest")"
+printf '%s\n' ${owned[@]+"${owned[@]}"} >"$manifest"
+
+# 4. Project extras: hook permissions and package.json scripts.
 script_report=""
-if [ -f "$target/package.json" ]; then
-  script_report=$(node - "$target/package.json" <<'EOF'
+if [ "$mode" = project ]; then
+  chmod +x "$root/.claude/hooks/"*.sh
+  if [ -f "$root/package.json" ]; then
+    script_report=$(node - "$root/package.json" <<'EOF'
 const fs = require("fs");
 const file = process.argv[2];
 const raw = fs.readFileSync(file, "utf8");
@@ -92,19 +147,36 @@ if (added.length) fs.writeFileSync(file, JSON.stringify(pkg, null, raw.match(/^\
 console.log(added.length ? `  added scripts: ${added.join(", ")}` : "  all harness scripts already present");
 for (const d of differs) console.log(`  kept existing ${d}`);
 EOF
-  )
+    )
+  fi
 fi
 
+# 5. Report.
 list() { local title=$1; shift; [ $# -gt 0 ] || return 0; echo "$title"; printf '  %s\n' "$@"; }
-echo "Harness installed into $target"
-[ $# -gt 0 ] && echo "Packs: $*"
+if [ "$mode" = user ]; then echo "Harness installed for this machine into $root"
+else echo "Harness installed into $root$($lean && echo ' (lean: shared skills, agent and standards come from ~/.claude)')"; fi
+[ ${#packs[@]} -gt 0 ] && echo "Packs: ${packs[*]}"
 list "Created" ${created[@]+"${created[@]}"}
 list "Updated" ${updated[@]+"${updated[@]}"}
-[ ${#created[@]} -eq 0 ] && [ ${#updated[@]} -eq 0 ] && echo "Shared files already up to date"
+list "Removed (no longer shipped)" ${removed[@]+"${removed[@]}"}
+[ ${#created[@]} -eq 0 ] && [ ${#updated[@]} -eq 0 ] && [ ${#removed[@]} -eq 0 ] && echo "Everything already up to date"
 list "Kept your version (per-project file differs from the harness; compare with $here/core/)" ${kept[@]+"${kept[@]}"}
-if [ -n "$script_report" ]; then echo "package.json"; echo "$script_report"; else echo "package.json: none found. Add the scripts listed in $here/README.md."; fi
 
 echo
+if [ "$mode" = user ]; then
+  echo "Next:"
+  echo "  - restart any open Claude Code sessions to pick up the skills"
+  echo "  - in each project: ./install.sh <project> --lean [packs]  for hooks, configs and CI"
+  exit 0
+fi
+if [ -n "$script_report" ]; then echo "package.json"; echo "$script_report"
+else echo "package.json: none found. Add the scripts listed in $here/README.md."; fi
+if ! $lean && [ -f "$claude_home/rules/standards.md" ]; then
+  echo "Note: ~/.claude has the harness too, so standards load twice here. Re-run with --lean unless this repo is used from cloud sessions."
+fi
+if $lean && [ ! -f "$claude_home/rules/standards.md" ]; then
+  echo "Note: --lean expects ./install.sh --user on this machine; ~/.claude has no harness standards yet."
+fi
 echo "Next:"
 command -v jq >/dev/null || echo "  - install jq (the hooks need it): brew install jq"
 echo "  - pnpm add -D typescript eslint @eslint/js typescript-eslint prettier knip dependency-cruiser vitest @types/node"
