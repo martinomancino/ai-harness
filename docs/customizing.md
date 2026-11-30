@@ -107,4 +107,21 @@ test/run.sh           # installer, settings merge, lesson capture, slop-check (s
 test/run.sh --gates   # also installs the fixture's dev dependencies and runs the real gate
 ```
 
-CI runs `--gates` on Linux and on macOS with the system bash 3.2.
+CI runs `--gates` on Linux and on macOS with the system bash 3.2, plus ShellCheck and Oxlint on the
+harness's own scripts (the repo's [`.oxlintrc.json`](../.oxlintrc.json) uses the standards' limits).
+
+## Smoke test in Claude Code
+
+The test suite drives the hooks with the same input Claude Code sends; this checks them inside a real
+session. After installing, open Claude Code in any TypeScript repo with a linter and tests, and:
+
+1. Ask Claude to add a function with `console.log` (or anything your linter rejects). The edit hook
+   should send the lint error straight back, and Claude should fix it before finishing.
+2. Ask Claude to change a function so a related test fails, and to stop there. It shouldn't be able
+   to: the Stop gate blocks with the failing test until it's fixed.
+3. Type a correction such as "don't add try/catch here", then run
+   `bash ~/.claude/ai-harness/scripts/lessons.sh path` and check `inbox.md` in that folder.
+4. Run `/deep-review` on the change, then check that `reviews.md` in the same folder has the result.
+
+If step 1 or 2 doesn't block, check `/hooks` in Claude Code lists the harness's hooks, and that `jq`
+is on the PATH Claude Code sees.

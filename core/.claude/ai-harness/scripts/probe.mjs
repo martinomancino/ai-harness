@@ -26,20 +26,23 @@ const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const IGNORE = /(^|\/)(node_modules|dist|coverage)\/|\.d\.ts$|(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/;
 
+// Flag name → how to store its value.
+const FLAGS = {
+  "--pattern": (a, v) => { a.pattern = v; },
+  "--command": (a, v) => { a.command = v; },
+  "--scope": (a, v) => { a.scope = v; },
+  "--commits": (a, v) => { a.commits = Number(v); },
+  "--bad": (a, v) => { a.bad.push(v); },
+  "--good": (a, v) => { a.good.push(v); },
+  "--show": (a, v) => { a.show = Number(v); },
+};
+
 function parseArgs(argv) {
   const a = { pattern: null, command: null, scope: "source", commits: 100, bad: [], good: [], show: 20 };
-  for (let i = 0; i < argv.length; i++) {
-    const next = () => argv[++i];
-    switch (argv[i]) {
-      case "--pattern": a.pattern = next(); break;
-      case "--command": a.command = next(); break;
-      case "--scope": a.scope = next(); break;
-      case "--commits": a.commits = Number(next()); break;
-      case "--bad": a.bad.push(next()); break;
-      case "--good": a.good.push(next()); break;
-      case "--show": a.show = Number(next()); break;
-      default: fail(`unknown argument ${argv[i]}`);
-    }
+  for (let i = 0; i < argv.length; i += 2) {
+    const set = FLAGS[argv[i]];
+    if (!set) fail(`unknown argument ${argv[i]}`);
+    set(a, argv[i + 1]);
   }
   if (!a.pattern === !a.command) fail("give exactly one of --pattern or --command");
   if (!["source", "test", "all"].includes(a.scope)) fail("--scope must be source, test or all");
@@ -60,35 +63,34 @@ function inScope(path, scope) {
   return scope === "test" ? TEST.test(path) : !TEST.test(path);
 }
 
-// Added lines per commit: [{ sha, subject, files: [{ path, lines: [{ n, text }] }] }]
+// Added lines per commit: [{ sha, files: [{ path, lines: [{ n, text }] }] }]
 function history(n, scope) {
   const shas = git("log", "--no-merges", `-n${n}`, "--format=%H").split("\n").filter(Boolean);
-  return shas.map((sha) => {
-    const subject = git("log", "-1", "--format=%s", sha).trim();
-    const diff = git("show", "--unified=0", "--no-color", "--no-ext-diff", "--format=", sha);
-    const files = [];
-    let cur = null, line = 0;
-    for (const raw of diff.split("\n")) {
-      if (raw.startsWith("+++ ")) {
-        const path = raw.slice(4).replace(/^b\//, "");
-        cur = path !== "/dev/null" && inScope(path, scope) ? { path, lines: [] } : null;
-        if (cur) files.push(cur);
-      } else if (raw.startsWith("@@")) {
-        line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
-      } else if (cur && raw.startsWith("+")) {
-        cur.lines.push({ n: line++, text: raw.slice(1) });
-      } else if (raw.startsWith(" ")) line++;
-    }
-    return { sha, subject, files };
-  }).filter((c) => c.files.length);
+  return shas
+    .map((sha) => ({ sha, files: addedLines(git("show", "--unified=0", "--no-color", "--no-ext-diff", "--format=", sha), scope) }))
+    .filter((c) => c.files.length);
 }
 
+function addedLines(diff, scope) {
+  const files = [];
+  let cur = null;
+  let line = 0;
+  for (const raw of diff.split("\n")) {
+    if (raw.startsWith("+++ ")) {
+      cur = fileEntry(raw.slice(4).replace(/^b\//, ""), scope);
+      if (cur) files.push(cur);
+    } else if (raw.startsWith("@@")) line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
+    else if (cur && raw.startsWith("+")) cur.lines.push({ n: line++, text: raw.slice(1) });
+  }
+  return files;
+}
+
+const fileEntry = (path, scope) => (path !== "/dev/null" && inScope(path, scope) ? { path, lines: [] } : null);
+
 function probePattern(re, commits) {
-  const hits = [];
-  for (const c of commits)
-    for (const f of c.files)
-      for (const l of f.lines) if (re.test(l.text)) hits.push({ sha: c.sha, where: `${f.path}:${l.n}`, detail: l.text.trim() });
-  return hits;
+  return commits.flatMap((c) => c.files.flatMap((f) => f.lines
+    .filter((l) => re.test(l.text))
+    .map((l) => ({ sha: c.sha, where: `${f.path}:${l.n}`, detail: l.text.trim() }))));
 }
 
 // One scratch worktree, checked out commit by commit. Dependencies are borrowed from the main
@@ -127,38 +129,46 @@ function checkExample(args, file) {
   return runCheck(args.command, process.cwd(), [file], "HEAD").flagged;
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  try { git("rev-parse", "--show-toplevel"); } catch { fail("run it inside a git repository"); }
-  let re = null;
-  if (args.pattern) {
-    try { re = new RegExp(args.pattern); } catch (e) { fail(`invalid regex: ${e.message}`); }
+function compileRegex(pattern) {
+  try {
+    return new RegExp(pattern);
+  } catch (e) {
+    return fail(`invalid regex: ${e.message}`);
   }
+}
 
-  console.log(`probe: ${args.pattern ? `/${args.pattern}/` : `\`${args.command}\``} on ${args.scope} files`);
-  let missed = 0, wrong = 0;
-  if (args.bad.length || args.good.length) {
-    const bad = args.bad.map((f) => [f, checkExample(args, f)]);
-    const good = args.good.map((f) => [f, checkExample(args, f)]);
-    missed = bad.filter(([, hit]) => !hit).length;
-    wrong = good.filter(([, hit]) => hit).length;
-    console.log(`examples: ${bad.length - missed}/${bad.length} bad flagged, ${wrong}/${good.length} good flagged`);
-    for (const [f, hit] of bad) if (!hit) console.log(`  MISSED  ${f}`);
-    for (const [f, hit] of good) if (hit) console.log(`  WRONGLY FLAGGED  ${f}`);
-  }
+// Returns how many examples the check got wrong (missed bad ones plus flagged good ones).
+function reportExamples(args) {
+  if (!args.bad.length && !args.good.length) return 0;
+  const missed = args.bad.filter((f) => !checkExample(args, f));
+  const wrong = args.good.filter((f) => checkExample(args, f));
+  console.log(`examples: ${args.bad.length - missed.length}/${args.bad.length} bad flagged, ${wrong.length}/${args.good.length} good flagged`);
+  for (const f of missed) console.log(`  MISSED  ${f}`);
+  for (const f of wrong) console.log(`  WRONGLY FLAGGED  ${f}`);
+  return missed.length + wrong.length;
+}
 
+function reportHistory(args, re) {
   const commits = history(args.commits, args.scope);
   const hits = re ? probePattern(re, commits) : probeCommand(args.command, commits);
-  const flaggedCommits = new Set(hits.map((h) => h.sha)).size;
-  const lines = commits.reduce((n, c) => n + c.files.reduce((m, f) => m + f.lines.length, 0), 0);
-  console.log(`history: ${commits.length} commits touching ${args.scope} files (${lines} added lines); ` +
-    `flagged ${re ? `${hits.length} lines in ` : ""}${flaggedCommits} commits (${pct(flaggedCommits, commits.length)})`);
-  if (hits.length) {
-    console.log(`Judge each: a real instance of the mistake, or a false positive?`);
-    for (const h of hits.slice(0, args.show)) console.log(`  ${h.sha.slice(0, 8)}  ${h.where}  ${h.detail}`);
-    if (hits.length > args.show) console.log(`  ... ${hits.length - args.show} more (--show to list them)`);
-  }
-  process.exit(missed || wrong ? 1 : 0);
+  const flagged = new Set(hits.map((h) => h.sha)).size;
+  const added = commits.reduce((n, c) => n + c.files.reduce((m, f) => m + f.lines.length, 0), 0);
+  console.log(`history: ${commits.length} commits touching ${args.scope} files (${added} added lines); ` +
+    `flagged ${re ? `${hits.length} lines in ` : ""}${flagged} commits (${pct(flagged, commits.length)})`);
+  if (!hits.length) return;
+  console.log("Judge each: a real instance of the mistake, or a false positive?");
+  for (const h of hits.slice(0, args.show)) console.log(`  ${h.sha.slice(0, 8)}  ${h.where}  ${h.detail}`);
+  if (hits.length > args.show) console.log(`  ... ${hits.length - args.show} more (--show to list them)`);
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (spawnSync("git", ["rev-parse", "--show-toplevel"]).status !== 0) fail("run it inside a git repository");
+  const re = args.pattern ? compileRegex(args.pattern) : null;
+  console.log(`probe: ${re ? `/${args.pattern}/` : `\`${args.command}\``} on ${args.scope} files`);
+  const wrong = reportExamples(args);
+  reportHistory(args, re);
+  process.exit(wrong ? 1 : 0);
 }
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");

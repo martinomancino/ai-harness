@@ -44,7 +44,7 @@ while IFS= read -r line; do
   target="$out/$dest/.claude/skills/$skill"
   mkdir -p "$target"
   cp -R "$src/." "$target/"
-  if ! ls "$target" | grep -qi '^licen[cs]e'; then
+  if [ -z "$(find "$target" -maxdepth 1 -iname 'licen[cs]e*' -print -quit)" ]; then
     if [ -f "$dir/LICENSE" ]; then
       cp "$dir/LICENSE" "$target/LICENSE"
     else

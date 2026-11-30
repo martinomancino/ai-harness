@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the harness hooks; sourced, not run. Bash 3.2-compatible (macOS).
 #
 # The harness lives in ~/.claude and adds nothing to projects. It checks Claude's work with the

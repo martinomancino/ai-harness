@@ -74,7 +74,7 @@ function findSecret(text) {
 
 function checkSecrets(path, f, out) {
   if (SECRET_SKIP.test(path)) return;
-  if (ENV_FILE.test(path) && !/\.env\.example$/.test(path) && f.status !== "D") {
+  if (ENV_FILE.test(path) && !path.endsWith(".env.example") && f.status !== "D") {
     out.push({ level: "error", where: path, msg: "env file in the change — keep it out of git (only .env.example belongs there)" });
   }
   for (const { line, text } of f.added) {
@@ -121,8 +121,11 @@ function resolveBase(requested) {
     return { ref, sha: tryGit("merge-base", ref, "HEAD") ?? ref };
   }
   if (requested) throw new Error(`base ref not found: ${requested}`);
-  return null; // repo without commits
+  // A repository without commits has nothing to compare against.
+  return null;
 }
+
+const nonEmptyLines = (text) => text.split("\n").filter(Boolean);
 
 // Returns Map<path, {status, added: [{line, text}], removed}>
 function collectChanges(baseSha) {
@@ -132,35 +135,35 @@ function collectChanges(baseSha) {
     return files.get(path);
   };
   if (baseSha) {
-    for (const row of git("diff", "--name-status", "--no-renames", baseSha).split("\n").filter(Boolean)) {
+    for (const row of nonEmptyLines(git("diff", "--name-status", "--no-renames", baseSha))) {
       const [status, path] = row.split("\t");
       entry(path, status[0]);
     }
-    let current = null;
-    let lineNo = 0;
-    for (const raw of git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", baseSha).split("\n")) {
-      if (raw.startsWith("+++ ")) {
-        current = raw === "+++ /dev/null" ? null : entry(raw.slice(6), "M");
-      } else if (raw.startsWith("--- ")) {
-        continue;
-      } else if (raw.startsWith("@@")) {
-        lineNo = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
-      } else if (current && raw.startsWith("+")) {
-        current.added.push({ line: lineNo++, text: raw.slice(1) });
-      } else if (raw.startsWith("-") && current) {
-        current.removed++;
-      }
-    }
+    readHunks(git("diff", "--unified=0", "--no-color", "--no-renames", "--no-ext-diff", baseSha), entry);
   }
-  for (const path of git("ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean)) {
+  for (const path of nonEmptyLines(git("ls-files", "--others", "--exclude-standard"))) {
     if (!existsSync(path)) continue;
-    const text = readFileSync(path, "utf8");
     const f = entry(path, "A");
     f.status = "A";
-    f.added = text.split("\n").map((t, i) => ({ line: i + 1, text: t }));
+    f.added = readFileSync(path, "utf8").split("\n").map((text, i) => ({ line: i + 1, text }));
   }
   return files;
 }
+
+// Record added lines (with their new line numbers) and a count of removed lines per file.
+function readHunks(diff, entry) {
+  const state = { current: null, lineNo: 0 };
+  for (const raw of diff.split("\n")) readHunkLine(raw, state, entry);
+}
+
+function readHunkLine(raw, state, entry) {
+  if (raw.startsWith("+++ ")) state.current = raw === "+++ /dev/null" ? null : entry(raw.slice(6), "M");
+  else if (raw.startsWith("@@")) state.lineNo = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0);
+  else if (state.current && isAdded(raw)) state.current.added.push({ line: state.lineNo++, text: raw.slice(1) });
+  else if (state.current && isRemoved(raw)) state.current.removed++;
+}
+const isAdded = (raw) => raw.startsWith("+") && !raw.startsWith("+++ ");
+const isRemoved = (raw) => raw.startsWith("-") && !raw.startsWith("--- ");
 
 function scopeOf(path) {
   return TEST.test(path) ? "test" : "src";
@@ -181,28 +184,43 @@ function count(lines, re) {
   return lines.reduce((n, { text }) => n + (text.match(re)?.length ?? 0), 0);
 }
 
+// Counts in the added lines of one source file; each is a smell only above its limit.
+const DENSITY_RULES = [
+  { re: /\bas\s+(?!const\b)[A-Z]\w*/g, limit: LIMITS.casts, msg: (n) => `${n} type assertions added — the types are probably wrong upstream` },
+  { re: /\?\.|\?\?\s*(\[\]|\{\}|""|''|0|null|undefined)|\|\|\s*(\[\]|\{\})/g, limit: LIMITS.defensive, msg: (n) => `${n} defensive ?./??/|| fallbacks added — make the types say what can be missing` },
+  { re: /\bcatch\s*(\(|\{)/g, limit: LIMITS.catches, msg: (n) => `${n} try/catch blocks added — catch only where you can handle or translate` },
+];
+const BARREL_LINE = /^\s*export\s+(\*|\{|type\s+\{)[^;]*from\s/;
+
 function checkFile(path, f, out) {
-  const scope = scopeOf(path);
   const code = f.added.filter(({ text }) => text.trim() !== "");
-  if (scope === "src" && SOURCE.test(path) && !GATE_CONFIGS.test(path)) {
-    const casts = count(code, /\bas\s+(?!const\b)[A-Z]\w*/g);
-    if (casts > LIMITS.casts) out.push({ level: "warn", where: path, msg: `${casts} type assertions added — the types are probably wrong upstream` });
-    const defensive = count(code, /\?\.|\?\?\s*(\[\]|\{\}|""|''|0|null|undefined)|\|\|\s*(\[\]|\{\})/g);
-    if (defensive > LIMITS.defensive) out.push({ level: "warn", where: path, msg: `${defensive} defensive ?./??/|| fallbacks added — make the types say what can be missing` });
-    const catches = count(code, /\bcatch\s*(\(|\{)/g);
-    if (catches > LIMITS.catches) out.push({ level: "warn", where: path, msg: `${catches} try/catch blocks added — catch only where you can handle or translate` });
+  const source = scopeOf(path) === "src" && SOURCE.test(path);
+  if (source && !GATE_CONFIGS.test(path)) checkDensity(path, code, out);
+  if (source && f.status === "A") checkNewFile(path, code, out);
+  if (f.status === "D" && scopeOf(path) === "test") out.push({ level: "warn", where: path, msg: "test file deleted — confirm the behaviour it covered is gone or covered elsewhere" });
+  if (GATE_CONFIGS.test(path)) checkGateConfig(path, out);
+}
+
+function checkDensity(path, code, out) {
+  for (const rule of DENSITY_RULES) {
+    const n = count(code, rule.re);
+    if (n > rule.limit) out.push({ level: "warn", where: path, msg: rule.msg(n) });
   }
-  if (f.status === "A" && scope === "src" && SOURCE.test(path)) {
-    const isBarrel = /(^|\/)index\.[cm]?[jt]sx?$/.test(path) && code.length > 0 && code.every(({ text }) => /^\s*export\s+(\*|\{|type\s+\{)[^;]*from\s/.test(text));
-    if (isBarrel) out.push({ level: "warn", where: path, msg: "new barrel file — import from the real module" });
-    else if (code.length > 0 && code.length < LIMITS.tinyFile) out.push({ level: "warn", where: path, msg: `new ${code.length}-line file — if it has one caller, keep it next to the caller` });
+}
+
+function checkNewFile(path, code, out) {
+  if (code.length === 0) return;
+  if (/(^|\/)index\.[cm]?[jt]sx?$/.test(path) && code.every(({ text }) => BARREL_LINE.test(text))) {
+    out.push({ level: "warn", where: path, msg: "new barrel file — import from the real module" });
+  } else if (code.length < LIMITS.tinyFile) {
+    out.push({ level: "warn", where: path, msg: `new ${code.length}-line file — if it has one caller, keep it next to the caller` });
   }
-  if (f.status === "D" && scope === "test") out.push({ level: "warn", where: path, msg: "test file deleted — confirm the behaviour it covered is gone or covered elsewhere" });
-  if (GATE_CONFIGS.test(path)) {
-    // One warning per skill folder, not per file inside it.
-    const where = /^(.*\/)?\.claude\/skills\/[^/]+/.exec(path)?.[0] ?? path;
-    if (!out.some((f) => f.where === where)) out.push({ level: "warn", where, msg: "quality-gate config changed — needs explicit human sign-off" });
-  }
+}
+
+function checkGateConfig(path, out) {
+  // One warning per skill folder, not per file inside it.
+  const where = /^(.*\/)?\.claude\/skills\/[^/]+/.exec(path)?.[0] ?? path;
+  if (!out.some((finding) => finding.where === where)) out.push({ level: "warn", where, msg: "quality-gate config changed — needs explicit human sign-off" });
 }
 
 function readPkg(text) {
@@ -233,13 +251,7 @@ function checkDiffShape(files, out) {
   if (srcTouched && !testsTouched) out.push({ level: "warn", where: "diff", msg: "source changed with no test changes" });
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  if (tryGit("rev-parse", "--git-dir") === null) {
-    console.log("slop-check: not a git repository, nothing to compare");
-    process.exit(0);
-  }
-  const base = resolveBase(args.base);
+function analyse(args, base) {
   const changes = collectChanges(base?.sha);
   const all = args.paths.length ? new Map([...changes].filter(([p]) => args.paths.includes(p))) : changes;
   const findings = [];
@@ -251,20 +263,37 @@ function main() {
   }
   if (!args.paths.length || args.paths.includes("package.json")) checkDependencies(base?.sha, findings);
   checkDiffShape(files, findings);
+  return { files, findings };
+}
 
+function printSection(title, list) {
+  console.log(title);
+  for (const f of list) console.log(`  ${f.where}  ${f.msg}`);
+}
+
+function report(args, base, { files, findings }) {
   const errors = findings.filter((f) => f.level === "error");
   const warnings = findings.filter((f) => f.level === "warn");
   const added = [...files.values()].reduce((n, f) => n + f.added.length, 0);
   const removed = [...files.values()].reduce((n, f) => n + f.removed, 0);
-  const show = (list) => list.forEach((f) => console.log(`  ${f.where}  ${f.msg}`));
-
   if (!args.quiet || errors.length) {
     console.log(`slop-check vs ${base ? `${base.ref} (${base.sha.slice(0, 8)})` : "empty repo"}: ${files.size} files, +${added}/-${removed}`);
   }
-  if (errors.length) (console.log("ERRORS"), show(errors));
-  if (!args.quiet && warnings.length) (console.log("WARNINGS"), show(warnings));
+  if (errors.length) printSection("ERRORS", errors);
+  if (!args.quiet && warnings.length) printSection("WARNINGS", warnings);
   if (!args.quiet && !findings.length) console.log("  clean");
-  process.exit(errors.length && !args.report ? 1 : 0);
+  return errors.length;
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (tryGit("rev-parse", "--git-dir") === null) {
+    console.log("slop-check: not a git repository, nothing to compare");
+    process.exit(0);
+  }
+  const base = resolveBase(args.base);
+  const errors = report(args, base, analyse(args, base));
+  process.exit(errors && !args.report ? 1 : 0);
 }
 
 main();
