@@ -42,6 +42,8 @@ new_project() { # dir -> fresh git repo holding the fixture
 event() { # session cwd [file]
   jq -n --arg s "$1" --arg c "$2" --arg f "${3:-}" '{session_id: $s, cwd: $c, stop_hook_active: false, tool_input: {file_path: $f}}'
 }
+# Claude Code runs pre-edit before an edit lands and post-edit after it; tests do the same.
+pre_hook() { event "$1" "$2" "$3" | "$tools/hooks/pre-edit.sh"; }   # session cwd file
 edit_hook() { event "$1" "$2" "$3" | "$tools/hooks/post-edit.sh"; } # session cwd file
 stop_hook() { event "$1" "$2" | "$tools/hooks/stop-verify.sh"; }   # session cwd
 
@@ -289,6 +291,8 @@ gate_with_scripts() { # devDependency scripts-json: a fresh session that edited 
   jq -n --arg d "$1" --argjson s "$2" '{name: "fake", devDependencies: {($d): "1"}, scripts: $s}' >"$fake/package.json"
   rm -f "$fake/calls.log"
   session="fake-$RANDOM$RANDOM"
+  pre_hook "$session" "$fake" "$fake/src/a.ts"
+  echo "// $session" >>"$fake/src/a.ts"
   edit_hook "$session" "$fake" "$fake/src/a.ts" >/dev/null 2>&1
 }
 run_gate() { out=$(event "$session" "$fake" | FAKE_FAIL=${1:-0} "$tools/hooks/stop-verify.sh" 2>&1); status=$?; } # [fail]
@@ -315,9 +319,10 @@ demo_owns() { case "$1" in *.demo) return 0 ;; esac; return 1; }
 demo_on_edit() { ! grep -q bad "$1" || { echo "demo: bad word in $1"; return 1; }; }
 demo_on_stop() { local root=$1 f; shift; for f in "$@"; do grep -q bad "$f" && fail "demo" "bad word in $f"; done; return 0; }
 EOF
+pre_hook demo1 "$fake" "$fake/x.demo"
 echo "bad" >"$fake/x.demo"
 out=$(edit_hook demo1 "$fake" "$fake/x.demo" 2>&1); status=$?
-check "a new adapter's edit check sends problems back (exit 2)" bash -c '[ "$0" -eq 2 ] && grep -q "Problems in .*x.demo (demo)" <<<"$1" && grep -q "demo: bad word" <<<"$1"' "$status" "$out"
+check "a new adapter's edit check sends problems back (exit 2)" bash -c '[ "$0" -eq 2 ] && grep -q "New problems in .*x.demo (demo)" <<<"$1" && grep -q "demo: bad word" <<<"$1"' "$status" "$out"
 out=$(stop_hook demo1 "$fake" 2>&1); status=$?
 check "and its stop check blocks Claude from finishing" bash -c '[ "$0" -eq 2 ] && grep -q "## demo" <<<"$1"' "$status" "$out"
 echo "good" >"$fake/x.demo"
@@ -328,13 +333,14 @@ rm -f "$tools/adapters/demo.sh" "$fake/x.demo"
 py="$work/pyproj"
 mkdir -p "$py/.venv/bin"
 echo "[lint]" >"$py/ruff.toml"
-printf '#!/bin/sh\n[ "$1" = format ] && exit 0\nshift; for f; do case "$f" in -*) ;; *) grep -q bad "$f" && { echo "$f:1:1: F821 bad"; exit 1; } ;; esac; done; exit 0\n' >"$py/.venv/bin/ruff"
+printf '#!/bin/sh\n[ "$1" = format ] && exit 0\nfor f; do case "$f" in -* | check | json) ;; *) grep -q bad "$f" && { echo "[{\\"code\\": \\"F821\\", \\"message\\": \\"undefined name bad\\", \\"location\\": {\\"row\\": 1, \\"column\\": 5}}]"; exit 1; } ;; esac; done; echo "[]"\n' >"$py/.venv/bin/ruff"
 chmod +x "$py/.venv/bin/ruff"
+pre_hook py1 "$py" "$py/app.py"
 echo "x = bad" >"$py/app.py"
 out=$(edit_hook py1 "$py" "$py/app.py" 2>&1); status=$?
 check "python adapter: ruff's findings go straight back (exit 2)" bash -c '[ "$0" -eq 2 ] && grep -q "F821" <<<"$1"' "$status" "$out"
 out=$(stop_hook py1 "$py" 2>&1); status=$?
-check "python adapter: the stop gate blocks on ruff" bash -c '[ "$0" -eq 2 ] && grep -q "## lint (ruff)" <<<"$1"' "$status" "$out"
+check "python adapter: the stop gate blocks on ruff" bash -c '[ "$0" -eq 2 ] && grep -q "## lint (ruff): new findings in app.py" <<<"$1"' "$status" "$out"
 rm "$py/ruff.toml"
 echo "x = 1" >"$py/other.py"
 check "python adapter: does nothing where ruff isn't configured" bash -c 'event() { jq -n --arg f "$1/other.py" --arg c "$1" "{session_id: \"py2\", cwd: \$c, tool_input: {file_path: \$f}}"; }; event "$0" | "$1/hooks/post-edit.sh"' "$py" "$tools"
@@ -346,6 +352,7 @@ if $gates; then
   echo "gates (real hooks, the project's own tools)"
   (cd "$p" && HOME="$real_home" pnpm install --silent >/dev/null 2>&1) || fail "pnpm install"
 
+  pre_hook s1 "$p" "$p/src/services/load.ts"
   printf 'export async function loadAll(ids: string[], get: (id: string) => Promise<number>): Promise<number[]> {\n  const out: number[] = [];\n  for (const id of ids) out.push(await get(id));\n  return out;\n}\n' >"$p/src/services/load.ts"
   out=$(edit_hook s1 "$p" "$p/src/services/load.ts" 2>&1); status=$?
   check "edit hook sends the project linter's errors back (exit 2)" test "$status" -eq 2
@@ -355,6 +362,7 @@ if $gates; then
   rm "$p/src/services/load.ts"
   check "stop gate passes once the file is gone" bash -c 'jq -n --arg c "$0" "{session_id: \"s1\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
 
+  pre_hook s2 "$p" "$p/src/services/fmt.ts"
   printf 'export const  messy = {a:1}\n' >"$p/src/services/fmt.ts"
   edit_hook s2 "$p" "$p/src/services/fmt.ts" >/dev/null 2>&1
   check "edit hook formats with the project's prettier" grep -qx 'export const messy = { a: 1 };' "$p/src/services/fmt.ts"
@@ -362,6 +370,7 @@ if $gates; then
 
   # Your own broken work, which Claude didn't touch, must not block Claude.
   printf 'export const broken: number = "nope";\n' >"$p/src/services/mine.ts"
+  pre_hook s3 "$p" "$p/src/services/double.ts"
   printf 'export function double(n: number): number {\n  return n * 2;\n}\n' >"$p/src/services/double.ts"
   edit_hook s3 "$p" "$p/src/services/double.ts" >/dev/null 2>&1
   out=$(stop_hook s3 "$p" 2>&1); status=$?
@@ -373,6 +382,7 @@ if $gates; then
 
   # Related tests: break the code a test covers.
   cp "$p/src/services/stories.ts" "$work/stories.ts"
+  pre_hook s4 "$p" "$p/src/services/stories.ts"
   sed -i.bak 's/listStoriesByOwner(userId, 20)/[]/' "$p/src/services/stories.ts" && rm -f "$p/src/services/stories.ts.bak"
   edit_hook s4 "$p" "$p/src/services/stories.ts" >/dev/null 2>&1
   out=$(stop_hook s4 "$p" 2>&1); status=$?
@@ -382,6 +392,7 @@ if $gates; then
 
   mkdir -p "$p/supabase/migrations"
   mig="$p/supabase/migrations/20261129000000_stories_owner.sql"
+  pre_hook s5 "$p" "$mig"
   printf 'CREATE INDEX stories_owner_idx ON stories (owner_id);\nALTER TABLE stories RENAME COLUMN title TO name;\n' >"$mig"
   edit_hook s5 "$p" "$mig" >/dev/null 2>&1
   out=$(stop_hook s5 "$p" 2>&1); status=$?
@@ -391,6 +402,52 @@ if $gates; then
   out=$(stop_hook s5 "$p" 2>&1); status=$?
   check "stop gate accepts a safe migration" test "$status" -eq 0
   rm -rf "$p/supabase"
+
+  # Hold the line on a legacy file: an existing lint error and unformatted code, committed.
+  legacy="$p/src/services/legacy.ts"
+  printf 'export function legacy(): void {\n  console.log(  "old"  )\n}\n' >"$legacy"
+  git -C "$p" add "$legacy" && git -C "$p" commit -qm "legacy file"
+  pre_hook s6 "$p" "$legacy"
+  printf 'export function added(n: number): number {\n  return n + 1;\n}\n' >>"$legacy"
+  out=$(edit_hook s6 "$p" "$legacy" 2>&1); status=$?
+  check "hold the line: an existing lint error doesn't block an edit" test "$status" -eq 0
+  check "hold the line: an unformatted file isn't reformatted" grep -qF 'console.log(  "old"  )' "$legacy"
+  check "hold the line: nor does it block finishing" bash -c 'jq -n --arg c "$0" "{session_id: \"s6\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
+  printf 'export function noisy(): void {\n  console.log("new");\n}\n' >>"$legacy"
+  out=$(edit_hook s6 "$p" "$legacy" 2>&1); status=$?
+  check "hold the line: a new lint error goes back, and only that one" bash -c '[ "$0" -eq 2 ] && grep -q "legacy.ts:8 .*no-console" <<<"$1" && ! grep -q "legacy.ts:2 " <<<"$1"' "$status" "$out"
+  out=$(stop_hook s6 "$p" 2>&1); status=$?
+  check "hold the line: the stop gate blocks on the new error only" bash -c '[ "$0" -eq 2 ] && [ "$(grep -c "no-console" <<<"$1")" -eq 1 ]' "$status" "$out"
+  out=$(stop_hook s6 "$p" 2>&1); status=$?
+  check "no repeat block when nothing changed since Claude was told" bash -c '[ "$0" -eq 1 ] && grep -q "Not blocking again" <<<"$1"' "$status" "$out"
+  git -C "$p" checkout -q -- "$legacy"
+  check "a file put back as it was isn't checked" bash -c 'jq -n --arg c "$0" "{session_id: \"s6\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$p" "$tools"
+
+  # The same with ESLint and typescript-eslint, on a file that already has three `any`s: the case
+  # that first showed the gate blaming Claude for old problems.
+  es="$work/eslint-project"
+  cp -R "$here/test/fixture-eslint" "$es" && git -C "$es" init -q -b main && git -C "$es" add -A && git -C "$es" commit -qm eslint
+  (cd "$es" && HOME="$real_home" pnpm install --silent >/dev/null 2>&1) || fail "pnpm install (eslint fixture)"
+  pre_hook e1 "$es" "$es/src/queue.ts"
+  printf 'export const limit = 3;\n' >>"$es/src/queue.ts"
+  out=$(edit_hook e1 "$es" "$es/src/queue.ts" 2>&1); status=$?
+  check "eslint: existing errors in an edited file don't block" bash -c '[ "$0" -eq 0 ] && jq -n --arg c "$1" "{session_id: \"e1\", cwd: \$c}" | "$2/hooks/stop-verify.sh"' "$status" "$es" "$tools"
+  printf 'export const parse = (raw: any) => raw;\n' >>"$es/src/queue.ts"
+  out=$(edit_hook e1 "$es" "$es/src/queue.ts" 2>&1); status=$?
+  check "eslint: a new error is caught, and only it" bash -c '[ "$0" -eq 2 ] && [ "$(grep -c "no-explicit-any" <<<"$1")" -eq 1 ] && grep -q "queue.ts:8 " <<<"$1"' "$status" "$out"
+  git -C "$es" checkout -q -- src/queue.ts
+  check "eslint: a file put back as it was passes" bash -c 'jq -n --arg c "$0" "{session_id: \"e1\", cwd: \$c}" | "$1/hooks/stop-verify.sh"' "$es" "$tools"
+
+  # A type error the change causes in a file Claude didn't touch still counts.
+  printf 'export function half(n: number): number {\n  return n / 2;\n}\n' >"$p/src/services/api.ts"
+  printf 'import { half } from "./api.js";\n\nexport const h = half(4);\n' >"$p/src/services/use.ts"
+  git -C "$p" add -A src/services && git -C "$p" commit -qm "api and caller"
+  pre_hook s7 "$p" "$p/src/services/api.ts"
+  printf 'export function half(n: string): number {\n  return Number(n) / 2;\n}\n' >"$p/src/services/api.ts"
+  edit_hook s7 "$p" "$p/src/services/api.ts" >/dev/null 2>&1
+  out=$(stop_hook s7 "$p" 2>&1); status=$?
+  check "a new type error in a file Claude didn't edit blocks" bash -c '[ "$0" -eq 2 ] && grep -q "use.ts(3," <<<"$1"' "$status" "$out"
+  git -C "$p" checkout -q -- src/services/api.ts
 
   printf '\nexport function isAdult(age: number): boolean {\n  return age >= 18;\n}\n' >>"$p/src/services/stories.ts"
   out=$(cd "$p" && bash "$tools/scripts/mutate.sh" 2>&1); status=$?
@@ -404,7 +461,8 @@ if $gates; then
   git -C "$p" add -A && git -C "$p" commit -qm "add log"
   logged=$(git -C "$p" rev-parse --short=8 HEAD)
   out=$(cd "$p" && node "$probe" --command 'node_modules/.bin/oxlint -A all -D no-console $PROBE_FILES' --commits 10 2>&1)
-  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && grep -q "flagged 1 commits" <<<"$0"' "$out" "$logged" || show "$out"
+  clean=$(git -C "$p" log --format=%h --abbrev=8 -1 --grep "api and caller")
+  check "probe: replays a candidate lint rule with the project's own linter" bash -c 'grep -q "$1  src/services/log.ts" <<<"$0" && ! grep -q "^  $2 " <<<"$0"' "$out" "$logged" "$clean" || show "$out"
   check "the gate left nothing behind in the project" bash -c '[ -z "$(git -C "$0" status --porcelain --ignored | grep -Ev "node_modules|pnpm-lock.yaml")" ]' "$p"
 fi
 

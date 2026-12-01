@@ -6,8 +6,8 @@ which of the project's tools to run on them, and which installs to guard.
 
 | Adapter | Covers | On edit | Before Claude finishes |
 | --- | --- | --- | --- |
-| [`node`](../core/.claude/ai-harness/adapters/node.sh) | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | Prettier or Biome; safe fixes from Oxlint, ESLint or Biome | tsc (errors in edited files only), the linter, related tests via the project's own test script |
-| [`python`](../core/.claude/ai-harness/adapters/python.sh) | `.py` | ruff format, ruff check --fix | ruff check |
+| [`node`](../core/.claude/ai-harness/adapters/node.sh) | `.ts .tsx .mts .cts .js .jsx .mjs .cjs` | Prettier or Biome (if the file was formatted); new errors from Oxlint, ESLint or Biome | new tsc errors anywhere in the program, new lint errors, related tests via the project's own test script |
+| [`python`](../core/.claude/ai-harness/adapters/python.sh) | `.py` | ruff format (if the file was formatted); new ruff findings | new ruff findings |
 | [`supabase`](../packs/supabase/.claude/ai-harness/adapters/supabase.sh) (Supabase pack) | `supabase/migrations/*.sql` | nothing | Squawk, plus Supabase's advisors when the local stack runs |
 
 Every adapter uses only what the project itself has. The Node adapter uses a tool only when a
@@ -20,16 +20,22 @@ has no built-in way to select the tests for a changed file. Both are good first 
 
 ## The interface
 
-An adapter is one Bash file, `adapters/<name>.sh`, sourced by both hooks. `<name>` is letters, digits
-and underscores. It defines three functions:
+An adapter is one Bash file, `adapters/<name>.sh`, sourced by the hooks. `<name>` is letters, digits
+and underscores. It defines three functions, and a fourth to hold the line:
 
 ```bash
 <name>_owns FILE                # succeed if this adapter checks FILE
-<name>_on_edit FILE ROOT        # right after Claude edits FILE: format, apply safe fixes. Print
-                                # what's left and return non-zero to send it straight back to Claude.
-<name>_on_stop ROOT FILES...    # before Claude can finish, with every edited file it owns. For
+<name>_on_edit FILE ROOT        # right after Claude edits FILE: format, report. Print problems and
+                                # return non-zero to send them straight back to Claude.
+<name>_on_stop ROOT FILES...    # before Claude can finish, with every changed file it owns. For
                                 # each problem, call:  fail "<label>" "<output>"
+<name>_on_baseline FILE ROOT    # optional: before Claude's first edit to FILE this session, record
+                                # the problems it already has under "$HARNESS_BASE/<name>/"
 ```
+
+The gate's rule is "no new problems". An adapter that records a baseline compares against it and
+reports only what's new; one that doesn't (the Supabase pack's, for migrations Claude writes fresh)
+reports everything. The hooks only pass an adapter files that still differ from their baseline.
 
 `ROOT` is the project root and every `FILE` is an absolute path. `on_stop` runs in the hook's own
 shell, so it can call `fail`. It must not exit, and it must return 0 when it has nothing to say.
@@ -42,6 +48,9 @@ More than one adapter can own a file. The hooks also give adapters a few helpers
 | `has_file FOLDER NAME` | a ready-made TEST: the folder contains NAME |
 | `group ROOT TEST ARG FILES...` and `per_group FN` | run FN once per folder (a monorepo package, say), with that folder's files: `per_group FN < <(group ROOT TEST ARG FILES...)` |
 | `rel FOLDER FILE` | FILE's path relative to FOLDER, for readable labels |
+| `keyed_issues FILE LABEL` | turn `LINE<TAB>RULE<TAB>MESSAGE` lines (stdin) into problems keyed by rule, message and the code on that line |
+| `new_issues BEFORE AFTER` | print the problems in AFTER that BEFORE doesn't have, ignoring line numbers |
+| `name_for PATH` | a file name for storing PATH's baseline under `$HARNESS_BASE` |
 
 An adapter can ship `adapters/<name>.settings.json`. The installer merges it into
 `~/.claude/settings.json` with the core settings. That's the place for:

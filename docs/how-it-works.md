@@ -30,16 +30,19 @@ stops the install with nothing changed.
 ```mermaid
 sequenceDiagram
     participant C as Claude
+    participant B as pre-edit hook
     participant PE as post-edit hook
     participant SV as stop-verify hook
-    C->>PE: Edit / Write a file
-    PE->>PE: note the file, then its adapter runs the project's formatter and linter fixes
-    PE-->>C: remaining lint errors (exit 2)
+    C->>B: about to edit a file (first time this session)
+    B->>B: record the file and the problems it already has
+    C->>PE: the edit lands
+    PE->>PE: format if it was formatted, then lint
+    PE-->>C: problems the edit introduced (exit 2)
     C->>SV: tries to end the turn
-    SV->>SV: on the files Claude edited: slop-check, then each adapter's checks
-    alt something fails
-        SV-->>C: failures (exit 2): keep working
-    else all pass
+    SV->>SV: files still changed: slop-check, then each adapter's new problems
+    alt new problems
+        SV-->>C: what's new (exit 2): keep working
+    else none
         SV-->>C: done (stamp saved)
     end
 ```
@@ -49,21 +52,29 @@ Claude. Any other non-zero code is a non-blocking error: you see a notice and Cl
 gate that exits 1 on failure therefore doesn't gate anything, a common mistake in published setups.
 Both gate hooks exit 2 on failure, write the reason to stderr, and exit 0 otherwise.
 
-**post-edit** (`PostToolUse` on `Edit|Write|MultiEdit|NotebookEdit`) records the file as edited in
-this session, formats it with the project's formatter (Prettier or Biome) and applies its linter's
-safe fixes. Whatever can't be fixed goes back to Claude immediately, while the change is still in its
-context.
+**pre-edit** (`PreToolUse` on `Edit|Write|MultiEdit|NotebookEdit`) runs before Claude's first edit
+to a file in a session and never blocks. It records the file's content hash and lets the file's
+adapter record the baseline: the lint errors the file already has, whether it was formatted, and,
+for the first TypeScript file in a program, that program's type errors. That typecheck is the one
+cost of the baseline: the first edit in a TypeScript package each session waits for it.
+
+**post-edit** (`PostToolUse`) records the file as edited, formats it with the project's formatter
+(Prettier or Biome) only if it was already formatted or is new, so an unformatted legacy file never
+turns into a whole-file reformat. It then lints the file and sends back only problems that weren't in
+the baseline, while the change is still in Claude's context. It never applies lint fixes: Claude
+fixes what it introduced, and nothing else in the file changes behind its back.
 
 **stop-verify** (`Stop`, and `SubagentStop` for the executor) is the gate. It:
 
-1. takes the files Claude edited in this session and exits if there are none, so a question, a review
-   or a plan costs nothing;
+1. takes the files Claude edited in this session that still differ from their baseline (a file put
+   back exactly as it was is no longer Claude's change) and exits if there are none, so a question, a
+   review or a plan costs nothing;
 2. exits if those files are byte-identical to the last state that passed;
-3. runs the checks below on those files only;
+3. runs the checks below, counting only problems that weren't there before Claude's first edit;
 4. on failure, exits 2 with the last 40 lines of each failing step and an instruction not to weaken
    the checks;
-5. after three consecutive failed retries, gives up with exit 1, which you see and Claude doesn't, so
-   it can never loop forever.
+5. never blocks twice on the same result: if nothing changed since Claude was told, it reports to you
+   (exit 1) instead of blocking again, and after three failed retries it stops blocking altogether.
 
 Three more hooks never block. They only capture lessons for [learning](learning.md):
 `capture-lesson.sh` (`UserPromptSubmit`) saves prompts that read like corrections,
@@ -80,9 +91,9 @@ the project's own tools with the project's own config:
 
 | Check | From | Scope |
 | --- | --- | --- |
-| slop-check | the core, in every git repo | the edited files' added lines, against the main branch |
-| typecheck | Node adapter: the project's `tsc` and nearest `tsconfig.json` | whole program, but **only errors in edited files count** |
-| lint | Node adapter: Oxlint (type-aware with `oxlint-tsgolint`), else ESLint, else Biome. Python adapter: ruff, when configured | edited files |
+| slop-check | the core, in every git repo | the changed files' uncommitted added lines |
+| typecheck | Node adapter: the project's `tsc` and nearest `tsconfig.json` | whole program: **new errors anywhere** count, including in files Claude didn't touch |
+| lint | Node adapter: Oxlint (type-aware with `oxlint-tsgolint`), else ESLint, else Biome. Python adapter: ruff, when configured | **new errors** in the changed files |
 | tests | Node adapter: Vitest or Jest, run [like the project's own test script](#tests-run-the-projects-way) | tests that import the edited files |
 | migrations | Supabase pack's adapter: Squawk and Supabase's advisors | edited migrations |
 
@@ -92,14 +103,26 @@ from the folder that declares it, so in a monorepo each package is checked with 
 stack without an adapter gets slop-check, the standards and the reviewer;
 [adding an adapter](adapters.md#adding-a-stack) is one file.
 
-Two choices make it safe to run in every repo:
+### Holding the line
 
-- **Only Claude's edits.** The file list comes from the edit hook, per session, not from `git diff`.
-  Your own uncommitted work in the same repo is never checked, and Claude is never told to fix it.
-- **Existing errors don't block.** A codebase with 300 type errors would otherwise block every
-  session. The typecheck runs on the whole program (a type error can surface far from its cause) but
-  reports only errors located in files Claude edited. A config-level error with no file location
-  still fails.
+The gate holds Claude to one rule: **leave no new problems**. It never asks Claude to fix problems
+that were there before, the same "hold the line" approach code-quality tools such as Trunk use. It
+compares the state before Claude's first edit with the state now:
+
+- **Only Claude's changes.** The file list comes from the edit hooks, per session, not from
+  `git diff`, and a file restored to its baseline drops out. Your own uncommitted work is never
+  checked, and Claude is never told to fix it.
+- **Only new problems.** A problem counts if it wasn't in the baseline. Problems are matched by rule,
+  message and the code on their line, not by line number, so code moving up or down doesn't make old
+  problems look new. A line Claude rewrites is its own: an old error on a line it changed counts
+  again, which is the right incentive.
+- **New anywhere, for types.** The typecheck runs on the whole program, because a type error can
+  surface far from its cause: change a function's signature and the error appears at its callers.
+  A new error counts wherever it is, including in files Claude didn't touch. A config-level error
+  with no file location always fails.
+- **No baseline, older rules.** If the pre-edit hook didn't run (a file changed by a shell command, an
+  older install), lint counts every error in the changed file and typecheck counts errors located in
+  the changed files.
 
 ### Tests run the project's way
 
@@ -223,8 +246,12 @@ one), so pnpm refuses any package version published in the last week, in every p
 
 ## Limits
 
-- Edits made through shell commands (`sed -i`, a codegen script) aren't seen by the edit hook, so the
+- Edits made through shell commands (`sed -i`, a codegen script) aren't seen by the edit hooks, so the
   gate doesn't check them. The reviewer and your own CI still do.
+- Related tests have no baseline: a test that was already failing before Claude's change and is
+  related to a file it edits still blocks. Rare, but if it happens, tell Claude it's pre-existing.
+- The baseline for a TypeScript program is one full typecheck at the first edit in that package each
+  session; on a large program that first edit waits for it.
 - The gate is only as strong as each project's tools. A repo with no typecheck, linter or tests gets
   slop-check, the standards and the reviewer, nothing more.
 - Node adapter: typecheck covers projects with a `tsconfig.json` that includes the edited file. Solution-style

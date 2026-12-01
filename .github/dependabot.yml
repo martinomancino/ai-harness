@@ -11,7 +11,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: npm
-    directory: "/test/fixture"
+    directories: ["/test/fixture", "/test/fixture-eslint"]
     schedule:
       interval: weekly
     cooldown:

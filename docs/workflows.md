@@ -19,11 +19,12 @@ nothing but a normal session, because the gate holds the bar either way.
 
 Nothing to set up: open it and work. Things worth knowing:
 
-- **Existing errors don't block Claude.** The gate counts type errors only in files Claude edited, and
-  lints and tests only those files. Every file Claude touches has to meet the bar, so quality rises
-  where work happens, without a cleanup project first.
-- **That cuts both ways.** If Claude edits an old file, it has to fix that file's type and lint errors.
-  Keep edits to legacy code small, or do the cleanup as its own change.
+- **Existing problems don't block Claude.** The gate holds the line: Claude must not add lint or
+  type errors, but it's never asked to fix ones that were already there, even in a file it edits.
+  Lines it rewrites are its own, so legacy code improves exactly where work happens, without a
+  cleanup project first and without unrelated changes in the diff.
+- **Cleanups are their own task.** If you want a legacy file cleaned up, ask for that explicitly, as a
+  separate change.
 - **Add a CLAUDE.md** if the repo has none: ask Claude to draft one from the code, then correct it.
   It can infer the layout; only you know what must never break.
 - **Get a map once.** `/improve-codebase-architecture` lists the rough areas. Don't act on all of it;

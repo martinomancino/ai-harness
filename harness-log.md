@@ -167,3 +167,10 @@ Format:
   - Expected: adding a stack touches only an adapter, its settings fragment and languages.mjs, never the hooks; Node behaviour unchanged (same self-tests pass).
   - Observed:
   - Status: active
+
+## H-19: The gate blamed Claude for problems it didn't cause
+- Seen: 2026-12-01, a Supabase edge function. Evidence: the Stop gate blocked three times on 66 pre-existing `no-explicit-any` errors in a 2,000-line file Claude had edited and then restored to its committed version; Claude could do nothing about them.
+- Attempt 2026-12-01: hold the line. A pre-edit hook records each file's lint errors and formatting, and each TypeScript program's type errors, before Claude's first edit; the gate counts only new problems (matched by rule, message and code, not line number), skips files restored to their baseline, never blocks twice on an unchanged result, and no longer auto-fixes or reformats unformatted files.
+  - Expected: no gate failures on problems that predate Claude's change; new type errors at untouched call sites now caught; diffs in legacy files contain only Claude's intended changes.
+  - Observed:
+  - Status: active

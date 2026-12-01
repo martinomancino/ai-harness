@@ -2,57 +2,136 @@
 # Adapter: JavaScript and TypeScript (Node). Sourced by the harness hooks; see docs/adapters.md.
 #
 # Uses only what the project declares in a package.json (from the file's folder up to the repo
-# root) and has installed in node_modules, with the project's own config:
-#   on edit: Prettier or Biome formats the file; Oxlint, ESLint or Biome applies safe fixes and
-#            reports the rest
-#   on stop: tsc on the nearest tsconfig.json (only errors in edited files count); the linter on
-#            the edited files; the related tests, run like the project's own test script
+# root) and has installed in node_modules, with the project's own config. Holds the line: only
+# problems Claude introduces count, never ones the code already had.
+#   baseline: before Claude's first edit to a file, its lint errors and whether it was formatted;
+#             before the first edit in a TypeScript program, that program's type errors
+#   on edit:  Prettier or Biome formats the file, only if it was already formatted (or is new);
+#             new lint errors in it go back to Claude
+#   on stop:  new type errors anywhere in the program; new lint errors in the changed files; the
+#             related tests, run like the project's own test script
 
 node_owns() { case "$1" in *.ts | *.tsx | *.mts | *.cts | *.js | *.jsx | *.mjs | *.cjs) return 0 ;; esac; return 1; }
 
-node_on_edit() { # file root
-  local file=$1 root=$2 dir spec
-  if dir=$(find_up "$file" "$root" node_declares prettier); then
-    "$(node_bin "$dir" prettier)" --write --log-level=warn "$file" >/dev/null 2>&1
-  elif dir=$(find_up "$file" "$root" node_declares @biomejs/biome); then
-    (cd "$dir" && "$(node_bin "$dir" biome)" format --write "$file" >/dev/null 2>&1)
+node_on_baseline() { # file root
+  local file=$1 root=$2 base="$HARNESS_BASE/node" name dir
+  name=$(name_for "$file")
+  mkdir -p "$base/lint" "$base/formatted" "$base/tsc"
+  if [ -f "$file" ]; then
+    node_lint_issues "$file" "$root" >"$base/lint/$name"
+    node_is_formatted "$file" "$root" && : >"$base/formatted/$name"
+  else
+    : >"$base/formatted/$name" # a new file is all Claude's: format it
   fi
-  spec=$(node_linter_for "$file" "$root") || return 0
-  node_run_linter "${spec%%|*}" "${spec#*|}" yes "$file" 2>&1
+  case "$file" in *.ts | *.tsx | *.mts | *.cts) ;; *) return 0 ;; esac
+  dir=$(find_up "$file" "$root" has_file tsconfig.json) || return 0
+  [ -f "$base/tsc/$(name_for "$dir")" ] || node_type_errors "$dir" >"$base/tsc/$(name_for "$dir")"
+}
+
+node_on_edit() { # file root
+  local file=$1 root=$2 base="$HARNESS_BASE/node" dir name
+  name=$(name_for "$file")
+  if [ -f "$base/formatted/$name" ]; then
+    if dir=$(find_up "$file" "$root" node_declares prettier); then
+      "$(node_bin "$dir" prettier)" --write --log-level=warn "$file" >/dev/null 2>&1
+    elif dir=$(find_up "$file" "$root" node_declares @biomejs/biome); then
+      (cd "$dir" && "$(node_bin "$dir" biome)" format --write "$file" >/dev/null 2>&1)
+    fi
+  fi
+  node_new_lint_errors "$file" "$root"
 }
 
 node_on_stop() { # root files...
-  local root=$1 f spec
+  local root=$1 f out
   shift
   NODE_ROOT=$root # for the per-package steps below, which per_group calls with a package folder
   per_group node_typecheck < <(group "$root" has_file tsconfig.json "$@")
-  per_group node_lint < <(for f in "$@"; do spec=$(node_linter_for "$f" "$root") && printf '%s\t%s\n' "$spec" "$f"; done | sort)
+  for f in "$@"; do
+    out=$(node_new_lint_errors "$f" "$root") || fail "lint: new errors in $(rel "$root" "$f")" "$out"
+  done
   per_group node_related_tests < <(group "$root" node_declares_tests x "$@")
 }
 
-# Typecheck with the project's tsc. The whole program is checked (a type error can surface far from
-# its cause) but only errors located in the edited files count, so existing errors elsewhere don't
-# block. A config-level error with no file location still fails.
+# Print the lint errors in a file that weren't there before Claude's first edit; fail if any.
+node_new_lint_errors() { # file root
+  local file=$1 root=$2 now out
+  now=$(mktemp)
+  node_lint_issues "$file" "$root" >"$now"
+  out=$(new_issues "$HARNESS_BASE/node/lint/$(name_for "$file")" "$now")
+  rm -f "$now"
+  [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
+}
+
+# A file's lint errors (not warnings) from the project's linter, as "KEY<TAB>DISPLAY" lines.
+node_lint_issues() { # file root
+  local file=$1 root=$2 spec dir tool bin args=()
+  spec=$(node_linter_for "$file" "$root") || return 0
+  dir=${spec%%|*} tool=${spec#*|}
+  case "$tool" in
+    oxlint)
+      bin=$(node_bin "$dir" oxlint)
+      node_bin "$dir" tsgolint >/dev/null && args+=(--type-aware)
+      (cd "$dir" && "$bin" ${args[@]+"${args[@]}"} --format json "$file" 2>/dev/null) |
+        jq -r '.diagnostics[]? | select(.severity == "error") | [(.labels[0].span.line // 0), .code, .message] | @tsv' ;;
+    eslint)
+      (cd "$dir" && "$(node_bin "$dir" eslint)" -f json "$file" 2>/dev/null) |
+        jq -r '.[]?.messages[]? | select(.severity == 2) | [(.line // 0), (.ruleId // "eslint"), .message] | @tsv' ;;
+    @biomejs/biome)
+      (cd "$dir" && "$(node_bin "$dir" biome)" lint --reporter=json "$file" 2>/dev/null) |
+        jq -r '.diagnostics[]? | select(.severity == "error") | [(.location.start.line // 0), .category, .message] | @tsv' ;;
+  esac | keyed_issues "$file" "$(rel "$root" "$file")"
+}
+
+node_is_formatted() { # file root
+  local dir
+  if dir=$(find_up "$1" "$2" node_declares prettier); then
+    "$(node_bin "$dir" prettier)" --check --log-level=silent "$1" >/dev/null 2>&1
+  elif dir=$(find_up "$1" "$2" node_declares @biomejs/biome); then
+    (cd "$dir" && "$(node_bin "$dir" biome)" format "$1" >/dev/null 2>&1)
+  else
+    return 1
+  fi
+}
+
+# A program's type errors as "KEY<TAB>DISPLAY" lines, keyed by file, code and message (not line).
+node_type_errors() { # tsconfig-dir
+  local tsc
+  tsc=$(node_bin "$1" tsc) || return 0
+  (cd "$1" && "$tsc" --noEmit --pretty false -p tsconfig.json 2>&1) | node_keyed_type_errors
+}
+node_keyed_type_errors() { # < tsc output
+  awk '/^[^ ].*\([0-9]+,[0-9]+\): error TS[0-9]+:/ {
+    file = $0; sub(/\(.*/, "", file)
+    rest = $0; sub(/^[^)]*\): error /, "", rest)
+    print file "|" rest "\t" $0 }'
+}
+
+# Typecheck the whole program (an error can surface far from its cause) and count only errors that
+# weren't there before Claude's first edit in it, wherever they are. Without a baseline (the
+# pre-edit hook didn't run), fall back to errors located in the changed files.
 node_typecheck() { # dir files...
-  local dir=$1 tsc out f mine="" ts_files=0
+  local dir=$1 tsc out f now new base ts_files=0
   shift
   for f in "$@"; do case "$f" in *.ts | *.tsx | *.mts | *.cts) ts_files=1 ;; esac; done
   [ "$ts_files" -eq 1 ] || return 0
   tsc=$(node_bin "$dir" tsc) || return 0
   out=$(cd "$dir" && "$tsc" --noEmit --pretty false -p tsconfig.json 2>&1) && return 0
-  for f in "$@"; do mine+=$(grep -F -- "$(rel "$dir" "$f")(" <<<"$out")$'\n'; done
-  if [ -n "${mine//$'\n'/}" ]; then
-    fail "typecheck ($(rel "$NODE_ROOT" "$dir"))" "$mine"
-  elif ! grep -Eq '^[^ ].*\([0-9]+,[0-9]+\): error' <<<"$out"; then
-    fail "typecheck ($(rel "$NODE_ROOT" "$dir"))" "$out"
+  if ! grep -Eq '^[^ ].*\([0-9]+,[0-9]+\): error' <<<"$out"; then
+    fail "typecheck ($(rel "$NODE_ROOT" "$dir"))" "$out" # a config-level error, not one in some file
+    return 0
   fi
-}
-
-# Lint without fixes (the edit hook already applied them). spec is "folder|tool".
-node_lint() { # spec files...
-  local spec=$1 out
-  shift
-  out=$(node_run_linter "${spec%%|*}" "${spec#*|}" no "$@" 2>&1) || fail "lint (${spec#*|})" "$out"
+  base="$HARNESS_BASE/node/tsc/$(name_for "$dir")"
+  if [ -f "$base" ]; then
+    now=$(mktemp)
+    node_keyed_type_errors <<<"$out" >"$now"
+    new=$(new_issues "$base" "$now")
+    rm -f "$now"
+  else
+    new=""
+    for f in "$@"; do new+=$(grep -F -- "$(rel "$dir" "$f")(" <<<"$out")$'\n'; done
+    new=${new%$'\n'}
+  fi
+  [ -z "${new//$'\n'/}" ] || fail "typecheck: new errors ($(rel "$NODE_ROOT" "$dir"))" "$new"
 }
 
 node_related_tests() { # dir files...
@@ -74,26 +153,6 @@ node_linter_for() { # file root
   return 1
 }
 
-# Run the project's linter on files that share one package folder. fix=yes applies safe fixes.
-node_run_linter() { # dir tool fix files...
-  local dir=$1 tool=$2 fix=$3 bin args=()
-  shift 3
-  case "$tool" in
-    oxlint)
-      bin=$(node_bin "$dir" oxlint)
-      node_bin "$dir" tsgolint >/dev/null && args+=(--type-aware)
-      [ "$fix" = yes ] && args+=(--fix)
-      (cd "$dir" && "$bin" ${args[@]+"${args[@]}"} "$@") ;;
-    eslint)
-      bin=$(node_bin "$dir" eslint)
-      [ "$fix" = yes ] && args+=(--fix)
-      (cd "$dir" && "$bin" ${args[@]+"${args[@]}"} "$@") ;;
-    @biomejs/biome)
-      bin=$(node_bin "$dir" biome)
-      [ "$fix" = yes ] && args+=(--write)
-      (cd "$dir" && "$bin" lint ${args[@]+"${args[@]}"} "$@") ;;
-  esac
-}
 
 
 # Related tests, run the way the project runs its own fast tests. Uses the package's "test:unit" or

@@ -34,11 +34,11 @@ flowchart LR
 - **Standards** that hold in any stack: simplicity rules you can check (no abstraction before the third
   use; inline anything that only forwards; reach the real work in two hops), plus correctness, data,
   testing and LLM-feature rules. [`standards.md`](core/.claude/rules/standards.md)
-- **A gate Claude can't talk its way past.** After each edit the file is formatted and linted with the
-  project's own tools, and errors go straight back to Claude. Before it can finish, the files it edited
-  must pass slop-check, the project's typecheck, its linter and the related tests. Only Claude's edits
-  are checked: your own work in progress and existing errors elsewhere never block it.
-  [How it works](docs/how-it-works.md)
+- **A gate Claude can't talk its way past, that only judges Claude's changes.** It records what each
+  file looked like before Claude's first edit, then holds the line: Claude can't finish while its
+  changes add lint or type errors (anywhere in the program, for types) or break related tests. Errors
+  that were already there never count, a file put back as it was drops out, and an unformatted legacy
+  file is never reformatted wholesale. [How it works](docs/how-it-works.md#holding-the-line)
 - **A stack-neutral core with adapters.** The hooks know no language; each stack is an adapter that
   says which files it owns and which of the project's tools to run on them. Node/TypeScript (tsc,
   Oxlint/ESLint/Biome, Prettier, Vitest/Jest) and Python (ruff) are included, with a documented
