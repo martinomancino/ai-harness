@@ -79,9 +79,12 @@ fake test values. The marker is in the diff, so the reviewer sees it.
 These are the project's, run on the files Claude edited. For the Node adapter:
 
 - **Typecheck:** the project's `tsc --noEmit -p tsconfig.json` from the nearest `tsconfig.json`,
-  counting only errors in edited files. TypeScript 7's `tsc` works the same way.
-- **Lint:** the project's Oxlint, ESLint or Biome, with the project's config. The edit hook applies
-  safe fixes first and sends the rest back to Claude straight away.
+  counting only errors that weren't there before Claude's first edit, wherever they are. TypeScript
+  7's `tsc` works the same way.
+- **Lint:** the project's Oxlint, ESLint or Biome, with the project's config, counting only errors
+  that weren't in the file before Claude's first edit. They go back to Claude straight after the
+  edit, and block it from finishing if they're still there. No automatic fixes: Claude fixes what it
+  introduced, and nothing else in the file changes.
 - **Tests:** the tests related to the edited files, run through the project's own `test:unit` or `test`
   script with its environment and flags ([details](how-it-works.md#tests-run-the-projects-way)).
   Vitest runs with `--allowOnly=false`, so a focused test can't make a suite look green.
