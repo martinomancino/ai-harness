@@ -1,4 +1,4 @@
-# ai-harness
+# ai-harness [WIP]
 
 [![test](https://github.com/martinomancino/ai-harness/actions/workflows/test.yml/badge.svg)](https://github.com/martinomancino/ai-harness/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
