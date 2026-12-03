@@ -167,3 +167,8 @@ data, and gate tampering. It's read-only, starts from a fresh context with slop-
 leads, reads its own earlier reviews of the project, and reports a verdict (ship / ship after fixes /
 rethink) with at most 15 findings, each with `file:line` and a concrete fix.
 [`deep-reviewer.md`](../core/.claude/agents/deep-reviewer.md)
+
+The same reviewer runs `/ship`'s specialist reviews. Each one gets a lens, a reviewer persona from
+addyosmani/agent-skills (security, tests, web performance, accessibility), and reviews only through
+that persona's checklist, still read-only and in the same output format.
+[Release check](how-it-works.md#release-check-ship)

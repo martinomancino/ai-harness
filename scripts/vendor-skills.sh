@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fetch the third-party skills listed in vendor.tsv into vendor/ (gitignored).
+# Fetch the third-party skills and reviewer personas listed in vendor.tsv into vendor/ (gitignored).
+# A path ending in .md is a persona: it goes to ai-harness/personas/, where /ship uses it as a lens.
 #
 #   scripts/vendor-skills.sh            fetch each skill at its pinned commit
 #   scripts/vendor-skills.sh --latest   move every repo to its current default-branch commit and update vendor.tsv
@@ -39,17 +40,28 @@ while IFS= read -r line; do
   dir=$(checkout "$repo" "$sha")
   head_sha=$(git -C "$dir" rev-parse HEAD)
   src="$dir/$path"
-  [ -f "$src/SKILL.md" ] || { echo "error: $repo@$head_sha has no $path/SKILL.md" >&2; exit 1; }
 
-  target="$out/$dest/.claude/skills/$skill"
-  mkdir -p "$target"
-  cp -R "$src/." "$target/"
-  if [ -z "$(find "$target" -maxdepth 1 -iname 'licen[cs]e*' -print -quit)" ]; then
+  case "$path" in
+    *.md) # a reviewer persona: one file, used as a lens by the harness's read-only reviewer
+      [ -f "$src" ] || { echo "error: $repo@$head_sha has no $path" >&2; exit 1; }
+      target="$out/$dest/.claude/ai-harness/personas"
+      mkdir -p "$target"
+      cp "$src" "$target/$skill.md"
+      licence="$target/$skill.LICENSE" notice="$target/$skill.NOTICE" shipped="" ;;
+    *)
+      [ -f "$src/SKILL.md" ] || { echo "error: $repo@$head_sha has no $path/SKILL.md" >&2; exit 1; }
+      target="$out/$dest/.claude/skills/$skill"
+      mkdir -p "$target"
+      cp -R "$src/." "$target/"
+      licence="$target/LICENSE" notice="$target/NOTICE"
+      shipped=$(find "$target" -maxdepth 1 -iname 'licen[cs]e*' -print -quit) ;;
+  esac
+  if [ -z "$shipped" ]; then
     if [ -f "$dir/LICENSE" ]; then
-      cp "$dir/LICENSE" "$target/LICENSE"
+      cp "$dir/LICENSE" "$licence"
     else
       printf 'Upstream %s ships no LICENSE file. Licence as declared upstream (README / SKILL.md frontmatter).\nSource: https://github.com/%s/tree/%s/%s\n' \
-        "$repo" "$repo" "$head_sha" "$path" >"$target/NOTICE"
+        "$repo" "$repo" "$head_sha" "$path" >"$notice"
     fi
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$skill" "$dest" "$repo" "$path" "$head_sha" >>"$new_tsv"

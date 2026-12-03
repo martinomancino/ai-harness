@@ -1,4 +1,4 @@
-# Third-party skills vendored into this repo, pinned to exact upstream commits.
+# Third-party skills (and reviewer personas: paths ending in .md), pinned to exact upstream commits.
 # Source of truth for scripts/vendor-skills.sh. Columns are tab-separated:
 # skill	destination	repo	path-in-repo	commit
 grill-me	core	mattpocock/skills	skills/productivity/grill-me	bbadaa631c37af594e5a05c9cefacd9956136b18
@@ -13,3 +13,16 @@ supabase-postgres-best-practices	packs/supabase	supabase/agent-skills	skills/sup
 vercel-react-best-practices	packs/react	vercel-labs/agent-skills	skills/react-best-practices	5a37a6329fbad3666c3207392a6a7c0110e92efb
 web-design-guidelines	packs/react	vercel-labs/agent-skills	skills/web-design-guidelines	5a37a6329fbad3666c3207392a6a7c0110e92efb
 webapp-testing	packs/react	anthropics/skills	skills/webapp-testing	e4bb5d960d87126ff3b3a8af1a104b7db67560ba
+security-and-hardening	core	addyosmani/agent-skills	skills/security-and-hardening	57d90c8b288b6d87787e6451f24af6e095ef4488
+performance-optimization	core	addyosmani/agent-skills	skills/performance-optimization	57d90c8b288b6d87787e6451f24af6e095ef4488
+observability-and-instrumentation	core	addyosmani/agent-skills	skills/observability-and-instrumentation	57d90c8b288b6d87787e6451f24af6e095ef4488
+deprecation-and-migration	core	addyosmani/agent-skills	skills/deprecation-and-migration	57d90c8b288b6d87787e6451f24af6e095ef4488
+shipping-and-launch	core	addyosmani/agent-skills	skills/shipping-and-launch	57d90c8b288b6d87787e6451f24af6e095ef4488
+ci-cd-and-automation	core	addyosmani/agent-skills	skills/ci-cd-and-automation	57d90c8b288b6d87787e6451f24af6e095ef4488
+source-driven-development	core	addyosmani/agent-skills	skills/source-driven-development	57d90c8b288b6d87787e6451f24af6e095ef4488
+accessibility-engineering	packs/react	addyosmani/agent-skills	skills/accessibility-engineering	57d90c8b288b6d87787e6451f24af6e095ef4488
+frontend-ui-engineering	packs/react	addyosmani/agent-skills	skills/frontend-ui-engineering	57d90c8b288b6d87787e6451f24af6e095ef4488
+security-auditor	core	addyosmani/agent-skills	agents/security-auditor.md	57d90c8b288b6d87787e6451f24af6e095ef4488
+test-engineer	core	addyosmani/agent-skills	agents/test-engineer.md	57d90c8b288b6d87787e6451f24af6e095ef4488
+web-performance-auditor	packs/react	addyosmani/agent-skills	agents/web-performance-auditor.md	57d90c8b288b6d87787e6451f24af6e095ef4488
+accessibility-auditor	packs/react	addyosmani/agent-skills	agents/accessibility-auditor.md	57d90c8b288b6d87787e6451f24af6e095ef4488

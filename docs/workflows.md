@@ -36,7 +36,8 @@ Nothing to set up: open it and work. Things worth knowing:
 | --- | --- |
 | Small and clear ("add a `createdAt` sort to the stories list") | Ask in a normal session. The gate and the standards (which require the test) do the rest. |
 | Medium: a real feature with rules in it | `/grill-me` until you have numbered acceptance criteria, then `/build-review "<task>. AC1: … AC2: …"` |
-| Large or uncertain | `/grill-me`, then `/plan` to split it into slices that each ship on their own; one `/build-review` per slice |
+| Large: several slices | `/grill-me` until the spec is settled, then `/build-plan "<spec>"`. You approve the task list once; each task is built, reviewed and committed, and risky ones wait for you. `/build-plan resume` continues after a blocker. |
+| Uncertain: you don't know the shape yet | `/grill-me`, then `/plan` to explore it before committing to tasks |
 
 Reviewing what `/build-review` produced, in this order:
 
@@ -49,6 +50,10 @@ Use `--panel` for slices where a mistake is expensive (auth, payments, migration
 to four times as much per round. Before pushing anything that didn't come through `/build-review`,
 run `/deep-review`.
 
+Reviewing what `/build-plan` produced: the report's table first (which tasks passed in how many
+rounds, which are blocked and why), then the final whole-branch review, then each task's commit on its
+own. A task commit is the same size as one `/build-review`, so it reads like one.
+
 ## Fixing a bug
 
 1. **Reproduce before theorising.** Say "debug this": the diagnosing-bugs skill forbids theories until
@@ -60,6 +65,17 @@ run `/deep-review`.
      bug before the code changes, and mutation testing shows whether the fix's lines are really tested.
 3. **If it's a kind of bug, say so:** "this should never happen again, we always forget X". The
    capture hook keeps it; once it has come up twice, `/harness-tune` turns it into a check.
+
+## Shipping to production
+
+Before a change goes live, run `/ship`. It runs the project's own checks, reviews the change in
+parallel through security and test lenses (plus performance and accessibility for web UI), checks
+migrations, config, a way to turn the change off, and monitoring, then says GO or NO-GO. A GO
+always comes with a rollback plan. A NO-GO lists the blockers. To ship anyway, accept a specific
+risk in words: it's recorded under "Acknowledged risks", not dropped.
+
+`/deep-review` is for every push; `/ship` is for what reaches users. Running `/ship` on every
+branch costs reviewer time without catching more.
 
 ## Habits
 

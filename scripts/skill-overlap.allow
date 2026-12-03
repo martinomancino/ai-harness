@@ -1,0 +1,4 @@
+# Skill pairs allowed to score above the overlap limit in test/run.sh, with the reason.
+# Tab-separated: skill	skill	reason
+supabase	supabase-postgres-best-practices	One vendor's pair by design: Supabase products, and Postgres anywhere. Supabase routes between them.
+performance-optimization	vercel-react-best-practices	Different scope: measure-first across frontend, backend and database, versus React and Next.js patterns.

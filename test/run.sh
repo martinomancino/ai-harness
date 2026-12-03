@@ -60,10 +60,12 @@ cat >"$claude/settings.json" <<'EOF'
 EOF
 cp "$claude/settings.json" "$work/settings.original.json"
 out=$("$here/install.sh" supabase react 2>&1)
-check "installs the skills, next to your own" test "$(ls "$claude/skills" | wc -l | tr -d ' ')" -eq 16
+check "installs the skills, next to your own" test "$(ls "$claude/skills" | wc -l | tr -d ' ')" -eq 27
 check "installs both agents and the standards" test -f "$claude/agents/executor.md" -a -f "$claude/agents/deep-reviewer.md" -a -f "$claude/rules/standards.md"
 check "leaves your own skill and rule alone" test -f "$claude/skills/my-skill/SKILL.md" -a -f "$claude/rules/personal.md"
-check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*deep-review/|*harness-tune/|*build-review/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$claude"
+check "every vendored skill carries a licence" bash -c 'for d in "$0"/skills/*/; do case "$d" in *my-skill/|*deep-review/|*harness-tune/|*build-review/|*build-plan/|*ship/) continue;; esac; ls "$d" | grep -Eqi "^(licen[cs]e|notice)" || exit 1; done' "$claude"
+check "installs the reviewer personas with their licence, react lenses only with the pack" bash -c 'for f in security-auditor test-engineer web-performance-auditor accessibility-auditor; do [ -f "$0/personas/$f.md" ] && [ -f "$0/personas/$f.LICENSE" ] || exit 1; done' "$tools"
+check "no two skills compete for the same requests" node "$here/scripts/skill-overlap.mjs" "$claude/skills" --max 0.2 --allow "$here/scripts/skill-overlap.allow"
 check "no @HARNESS@ placeholder is left anywhere" bash -c '! grep -rq "@HARNESS@" "$0"' "$claude"
 check "executor's gate points at the installed hook" grep -qF "$tools/hooks/stop-verify.sh" "$claude/agents/executor.md"
 check "hooks and scripts are executable" test -x "$tools/hooks/stop-verify.sh" -a -x "$tools/scripts/mutate.sh" -a -x "$tools/scripts/db-check.sh"
@@ -133,12 +135,22 @@ check "every agent and skill has valid frontmatter with name and description" no
     if (!name || !/^description:\s*\S/m.test(m[1])) throw new Error(`missing name/description: ${f}`);
     const expected = path.basename(f) === "SKILL.md" ? path.basename(path.dirname(f)) : path.basename(f, ".md");
     if (name !== expected) throw new Error(`name ${name} != ${expected}: ${f}`);
-  }' "$claude"/agents/*.md "$claude"/skills/{deep-review,build-review,harness-tune}/SKILL.md
+  }' "$claude"/agents/*.md "$claude"/skills/{deep-review,build-review,build-plan,ship,harness-tune}/SKILL.md
 check "executor cannot spawn further agents" bash -c 'grep -E "^tools:" "$0" | grep -vq "Agent"' "$claude/agents/executor.md"
 check "critic stays read-only" grep -Eq "^disallowedTools:.*Edit.*Write" "$claude/agents/deep-reviewer.md"
 check "build-review writes the tests first, as expected failures" bash -c 'grep -q "phase: tests" "$0" && grep -q "test.fails" "$0" && grep -q "phase: tests" "$1"' "$claude/skills/build-review/SKILL.md" "$claude/agents/executor.md"
 check "build-review feeds surviving mutants to the critic" grep -q "$tools/scripts/mutate.sh" "$claude/skills/build-review/SKILL.md"
 check "the Codex critic runs read-only" grep -q "codex exec --sandbox read-only" "$claude/skills/build-review/SKILL.md"
+check "/ship runs its specialist lenses inside the read-only reviewer" bash -c 'grep -q "deep-reviewer" "$0" && grep -qF "$1/personas/" "$0"' "$claude/skills/ship/SKILL.md" "$tools"
+check "/build-plan reuses build-review's loop and keeps its state through lessons.sh" bash -c 'grep -qF "$1/../skills/build-review/SKILL.md" "$0" && grep -qF "$1/scripts/lessons.sh plan" "$0"' "$claude/skills/build-plan/SKILL.md" "$tools"
+skills="$work/overlap"
+mkdir -p "$skills/a" "$skills/b" "$skills/c"
+printf -- '---\nname: a\ndescription: Review pull requests for correctness and security before merge.\n---\n' >"$skills/a/SKILL.md"
+printf -- '---\nname: b\ndescription: |\n  Review pull requests for security and correctness before you merge.\n---\n' >"$skills/b/SKILL.md"
+printf -- '---\nname: c\ndescription: Review pull requests for correctness and security.\ndisable-model-invocation: true\n---\n' >"$skills/c/SKILL.md"
+out=$(node "$here/scripts/skill-overlap.mjs" "$skills" --max 0.5); status=$?
+check "overlap check fails on two skills competing for the same words" bash -c '[ "$0" -eq 1 ] && grep -q "a / b  <- competes" <<<"$1"' "$status" "$out"
+check "overlap check ignores skills only the user can invoke" bash -c '! grep -q " c$\| c \| / c" <<<"$0" && grep -q "^2 skills" <<<"$0"' "$out"
 
 echo "learning loop"
 p="$work/project"
@@ -159,6 +171,8 @@ jq -n --arg c "$p" '{agent_type: "Explore", cwd: $c, last_assistant_message: "fo
 check "captures deep-review findings with a commit" bash -c 'grep -q "Verdict:\*\* rethink" "$0" && grep -Eq "^## .* · [0-9a-f]+" "$0"' "$lessons/reviews.md"
 check "ignores other subagents" bash -c '! grep -q "found files" "$0"' "$lessons/reviews.md"
 check "the reviewer can read its earlier reviews" bash -c 'cd "$0" && bash "$1/scripts/lessons.sh" reviews | grep -q rethink' "$p" "$tools"
+plan=$(cd "$p" && bash "$tools/scripts/lessons.sh" plan)
+check "a /build-plan state file is kept outside the project, one per branch" bash -c 'case "$0" in "$1"/plans/main.md) ;; *) exit 1;; esac; git -C "$2" checkout -qb feat/x && cd "$2" && [ "$(bash "$3/scripts/lessons.sh" plan)" = "$1/plans/feat-x.md" ] && git -C "$2" checkout -q main && [ -z "$(git -C "$2" status --porcelain)" ]' "$plan" "$lessons" "$p" "$tools"
 remind() { jq -n --arg c "$p" '{cwd: $c}' | "$tools/hooks/lessons-reminder.sh"; }
 check "reminder stays silent below 5 lessons" test -z "$(remind)"
 for i in 1 2; do prompt "never use barrel files ($i)"; done

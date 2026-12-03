@@ -61,7 +61,7 @@ jobs:
       - name: Oxlint the Node scripts with the limits the standards set (complexity 10, depth 3, 60-line functions)
         run: |
           cd test/fixture && pnpm install --silent && cd ../..
-          test/fixture/node_modules/.bin/oxlint --deny-warnings core/.claude/ai-harness/scripts/
+          test/fixture/node_modules/.bin/oxlint --deny-warnings core/.claude/ai-harness/scripts/ scripts/
 
   actions-security:
     name: zizmor (workflow security)

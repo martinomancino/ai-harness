@@ -174,3 +174,24 @@ Format:
   - Expected: no gate failures on problems that predate Claude's change; new type errors at untouched call sites now caught; diffs in legacy files contain only Claude's intended changes.
   - Observed:
   - Status: active
+
+## H-20: Nothing covered security, performance, observability or launch readiness in depth
+- Seen: 2026-12-03, comparison with addyosmani/agent-skills. Evidence: the gate and the reviewer check correctness and simplicity; the standards state security and data rules as one-liners, with no workflow for how to apply them, no performance method, nothing on instrumentation, and no release decision.
+- Attempt 2026-12-03: vendored seven Addy skills to the core (security-and-hardening, performance-optimization, observability-and-instrumentation, shipping-and-launch, deprecation-and-migration, ci-cd-and-automation, source-driven-development) and two to the React pack (accessibility-engineering, frontend-ui-engineering), plus four reviewer personas used as lenses by `/ship`. Each lens runs inside the read-only deep-reviewer, because the upstream personas have every tool. Rejected the overlapping skills (see docs/skills.md).
+  - Expected: `/ship` and the reviews it runs raise security, test-gap, performance and accessibility findings that `/deep-review` alone missed. If after a month of use the lens reviewers mostly repeat the general reviewer, drop the lenses that add nothing.
+  - Observed:
+  - Status: active
+
+## H-21: Multi-task work had no loop, so a plan meant one prompt per task
+- Seen: 2026-12-03, Addy Osmani's loop engineering (`/build auto`, the autonomy ladder). Evidence: `/build-review` builds one task; a spec with several slices needed the user to start each one by hand, and nothing kept progress between sessions.
+- Attempt 2026-12-03: `/build-plan` approves a plan of at most 10 tasks once, runs each through build-review's loop, commits per task, keeps state per branch in ~/.claude/ai-harness/lessons/<project>/plans/, pauses each risky task for sign-off, stops on anything unsettled, and ends with a whole-branch review. Autonomy only where the gate and a fresh critic can verify.
+  - Expected: plans finish with one approval and a pause only at risky tasks or real blockers; no task committed without critic approval and a green gate; a blocked plan does nothing when re-run without an answer.
+  - Observed:
+  - Status: active
+
+## H-22: Vendored skills could compete for the same request
+- Seen: 2026-12-03, vetting Addy's 26 skills against the ones already installed. Evidence: several duplicated existing skills under different names (interview-me and grilling, test-driven-development and diagnosing-bugs, api-and-interface-design and codebase-design); with more collections, which skill runs becomes a coin toss.
+- Attempt 2026-12-03: `scripts/skill-overlap.mjs` scores every pair of model-invocable skills by TF-IDF cosine of name plus description; test/run.sh fails above 0.20 unless the pair is allow-listed with a reason. Calibrated: the rejected Addy skills score 0.21 to 0.34 against what they duplicate; the kept set peaks at 0.19, apart from two allowed pairs.
+  - Expected: a `vendor-skills.sh --latest` or a new collection that introduces a competing description fails the tests before install. Lexical only: a duplicate in different words still needs reading.
+  - Observed:
+  - Status: active
