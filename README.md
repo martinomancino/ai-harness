@@ -26,6 +26,7 @@ flowchart LR
     E -- "tries to finish" --> H2{"Stop gate, on files Claude edited<br/>slop-check · types · lint · related tests"}
     H2 -- fail --> E
     H2 -- pass --> R["/deep-review<br/>fresh, skeptical reviewer"]
+    R --> S["/ship<br/>specialist reviewers, GO or NO-GO"]
     R -. "corrections and findings" .-> L["/harness-tune<br/>recurring mistakes become checks"]
 ```
 
@@ -56,6 +57,13 @@ flowchart LR
   3 rounds run out, or they reach a disagreement only you can settle. `--panel` adds critics,
   including Codex from a different model family when it's installed.
   [How](docs/how-it-works.md#the-executorcritic-loop)
+- **Whole plans as a loop.** `/build-plan <spec>`: approve the task list once, and each task runs
+  through that loop and is committed, with progress on disk so the next run resumes. Risky tasks
+  (auth, payments, destructive migrations) wait for your sign-off, and anything the loop can't settle
+  stops it rather than being pushed through. [How](docs/how-it-works.md#running-a-plan-build-plan)
+- **A release check.** `/ship` runs the project's checks, then read-only reviewers in parallel with
+  security, test, performance and accessibility lenses, checks rollout and monitoring, and returns
+  GO or NO-GO with a rollback plan. [How](docs/how-it-works.md#release-check-ship)
 - **Learning from mistakes.** Hooks capture your corrections and every review's findings, per project.
   `/harness-tune` clusters them with auto memory and PR comments and promotes anything seen twice into
   a check, in the project or in the harness, after probing it on the recorded cases and your last 100
@@ -63,8 +71,10 @@ flowchart LR
 - **A harness log.** Every rule records the problem it targets, what it was expected to do and what
   happened. `/harness-tune` reads it before changing anything, which matters most after a model switch.
 - **Curated third-party skills**, fetched from their authors at pinned commits: Matt Pocock's grilling,
-  debugging and architecture skills, Supabase's official Postgres skills, Vercel's React skills and
-  Anthropic's browser testing. [Which and why](docs/skills.md)
+  debugging and architecture skills; Addy Osmani's security, performance, observability, launch and
+  accessibility skills and reviewer personas; Supabase's official Postgres skills; Vercel's React skills;
+  and Anthropic's browser testing. A test checks that no two skills compete for the same requests.
+  [Which and why](docs/skills.md)
 
 ## Requirements
 
@@ -116,7 +126,9 @@ tools, Claude is held to slop-check, the standards and the reviewer. [What runs 
 | Before a non-trivial change | `/plan <task>` (Claude Code's plan mode: edits are blocked by the tool) |
 | A well-specified change you want built and reviewed hands-off | `/build-review <task + acceptance criteria>`; `--panel` for more critics, `--no-tests-first` for pure refactors |
 | Something's broken | "debug this": no theories until a command reproduces the bug |
+| A multi-slice feature with a settled spec | `/build-plan "<spec>"`: approve the tasks once, come back to commits; `/build-plan resume` after a blocker |
 | Before pushing | `/deep-review`, then `/simplify` to apply cleanups |
+| Before it reaches production | `/ship`: GO or NO-GO, with a rollback plan |
 | UI change | `/web-design-guidelines <files>`; `webapp-testing` checks it in a browser |
 | Session getting long | `/handoff`, then start fresh |
 | Monthly | `/improve-codebase-architecture`, then `/harness-tune "monthly"` |
@@ -141,12 +153,13 @@ tools, Claude is held to slop-check, the standards and the reviewer. [What runs 
 ```text
 install.sh                      install, update, --uninstall (into ~/.claude)
 harness-log.md                  why each rule exists and whether it worked
-vendor.tsv                      third-party skills: repo, path, pinned commit
+vendor.tsv                      third-party skills and reviewer personas: repo, path, pinned commit
 scripts/vendor-skills.sh        fetches them (install.sh runs it when needed)
+scripts/skill-overlap.mjs       fails the tests if two skills compete for the same requests
 core/.claude/                   mirrors ~/.claude
   rules/standards.md              universal standards
   agents/                         deep-reviewer (critic), executor
-  skills/                         deep-review, build-review, harness-tune
+  skills/                         deep-review, build-review, build-plan, ship, harness-tune
   settings.json                   permissions, sandbox and hooks, merged into yours
   ai-harness/hooks/               post-edit, stop-verify, lesson capture (stack-neutral)
   ai-harness/adapters/            node, python: which tools to run per stack, plus their settings
@@ -175,11 +188,15 @@ the sandbox is the real boundary. More in [How it works](docs/how-it-works.md#li
 - The harness log follows *Self-Improvement Memory Enables Continual Recursive Self-Improvement*
   (Yu et al., [arXiv:2611.18856](https://arxiv.org/abs/2611.18856)): carrying a harness across models
   works better with a record of why each change was made and what it did.
+- `/build-plan` applies Addy Osmani's [loop engineering](https://addyosmani.com/blog/loop-engineering/):
+  autonomy only as far as the checks can verify, a checker separate from the maker, state on disk, and
+  a person at the expensive decisions.
 - Probing a candidate rule before adopting it comes from Harness² (Xu et al.,
   [arXiv:2610.14224](https://arxiv.org/abs/2610.14224)), applied here to your own git history, with
   you approving the result.
 - Third-party skills belong to their authors and keep their licences:
   [Matt Pocock](https://github.com/mattpocock/skills) (MIT),
+  [Addy Osmani](https://github.com/addyosmani/agent-skills) (MIT),
   [Supabase](https://github.com/supabase/agent-skills) (MIT),
   [Vercel Labs](https://github.com/vercel-labs/agent-skills) (MIT as declared in each skill; the repo
   has no LICENSE file, so a NOTICE recording that travels with the copy),

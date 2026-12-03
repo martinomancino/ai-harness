@@ -10,7 +10,7 @@ Everything installs into `~/.claude` (or `$CLAUDE_CONFIG_DIR`). Nothing is writt
 | `~/.claude/rules/supabase.md`, `react.md` | Pack rules | Only when Claude touches matching files (`*.sql`, `*.tsx`, ...) |
 | `~/.claude/skills/`, `~/.claude/agents/` | The harness's skills and agents, and the vetted third-party skills | On demand |
 | `~/.claude/settings.json` | Permissions, sandbox and hooks, **merged** into yours | Every session |
-| `~/.claude/ai-harness/` | Hooks, [adapters](adapters.md), scripts, captured lessons, per-session state, install records | Run by the hooks |
+| `~/.claude/ai-harness/` | Hooks, [adapters](adapters.md), scripts, reviewer personas, captured lessons, `/build-plan` state, per-session state, install records | Run by the hooks and skills |
 
 A project's own `CLAUDE.md`, if it has one, still loads and wins over the standards for that repo.
 The harness log lives in the source repo and isn't installed; `/harness-tune` reads it from there
@@ -210,6 +210,68 @@ Why subagents and not [agent teams](https://code.claude.com/docs/en/agent-teams)
 experimental, cost more tokens, and are documented as a poorer fit for sequential work on the same
 files, which is exactly what a build-then-critique loop is.
 
+## Running a plan: `/build-plan`
+
+`/build-review` builds one task. `/build-plan` runs a whole plan as a loop, the pattern Addy Osmani
+calls [loop engineering](https://addyosmani.com/blog/loop-engineering/): define the work once,
+let the loop prompt the agent, and let the loop decide when a task is done, not the agent's own
+judgement. Its rule is to give a loop only as much autonomy as you can cheaply verify. That is why
+the loop runs on the harness: each task has an oracle the agent can't argue with (the gate), and a
+checker that didn't write the code (a fresh critic).
+
+```mermaid
+flowchart TD
+    S["spec"] --> P["plan: up to 10 tasks,<br/>criteria, risky flags"]
+    P --> A{"you approve once"}
+    A --> T{"next task risky?"}
+    T -- yes --> Y{"your sign-off"}
+    Y -- no --> B["blocked: stop"]
+    Y -- yes --> L
+    T -- no --> L["build-review loop<br/>tests first · executor · gate · fresh critic · 3 rounds"]
+    L -- approved --> C["commit T&lt;n&gt;, tick state"]
+    C --> T
+    L -- not settled --> B
+    C -- all done --> F["fresh review of the whole branch"]
+```
+
+- **One approval, then risky tasks pause again.** You approve the task list once. A task flagged as
+  risky (authentication or permissions, secrets, payments, destructive migrations or deletions, a
+  public contract, deploys, anything `git revert` can't undo) still waits for your sign-off when the
+  loop reaches it. Those are the decisions where a wrong answer is expensive and only a person catches it.
+- **State lives on disk, outside the repo.** `lessons.sh plan` gives each branch its own state file in
+  `~/.claude/ai-harness/lessons/<project>/plans/`. The model forgets between runs; the file doesn't.
+  `/build-plan resume` continues from the first unticked task. It's safe inside `/loop`: a blocked
+  or finished plan stops without doing anything.
+- **A commit per task.** Only the files that task changed, through the project's own commit hooks.
+  `git revert` undoes one task without touching the others.
+- **It stops rather than pushes through.** Three rounds without approval, a disagreement only you can
+  settle, an ambiguous criterion or a task that needs work outside its description: the task is
+  marked blocked, with both sides of any disagreement, and the loop ends. Later tasks depend on it.
+- **Short loops.** At most 10 tasks per plan; a bigger spec becomes several plans. Long loops hide
+  mistakes, and you can't review what you can't keep up with.
+- **A last look at the whole.** Per-task critics never see how the tasks fit together, so a fresh
+  reviewer reads the whole branch at the end.
+- It never pushes, opens a PR or merges. The merge, and reading what the loop wrote, stays with you.
+
+## Release check: `/ship`
+
+`/deep-review` asks whether a change is well built. `/ship` asks whether it's ready for production.
+
+1. **The project's own checks**: what its CI runs (tests, typecheck, lint, build), plus slop-check.
+   Any failure is a Blocker.
+2. **Specialist reviewers in parallel**, each a fresh read-only `deep-reviewer` that can't see the
+   others' findings: a general review, a security lens and a tests lens, plus performance and
+   accessibility lenses when the change touches web UI and the React pack is installed. The lenses
+   are Addy Osmani's reviewer personas ([why they're not installed as agents](skills.md#reviewer-personas)).
+   A small, low-risk change gets only the general review.
+3. **Launch readiness**, through the `shipping-and-launch` skill: reversible migrations, config,
+   a way to turn the change off, monitoring for the new paths, and docs.
+4. **The decision.** NO-GO on a failed check or any Blocker, unless you explicitly accept that risk.
+   GO requires a concrete rollback plan.
+
+Every reviewer's findings are captured like any other review, so recurring security or test gaps
+reach `/harness-tune` too.
+
 ## Permissions and the security model
 
 The harness's rules are merged into your user settings, so they apply in every project. The core's
@@ -265,5 +327,10 @@ one), so pnpm refuses any package version published in the last week, in every p
 - Claude Code on the web and other cloud sessions have no `~/.claude`, so the harness isn't there.
 - slop-check is heuristic. Its errors are narrow and reliable; its warnings are prompts to look.
 - The Codex critic depends on the `codex` CLI's flags and sign-in; it's skipped when `codex` isn't installed.
+- `/build-plan` and `/ship` are orchestration written as instructions. What they rely on is
+  mechanical (the gate, read-only reviewers, the commit hooks), but the order of steps, the pause
+  before a risky task and the 10-task cap are followed, not enforced.
+- The skill overlap check is lexical: it catches shared vocabulary, not two skills that do the same
+  job in different words.
 - Hook, sandbox and skill behaviour depends on Claude Code versions; the self-test covers the scripts,
   not a live session.
