@@ -45,6 +45,8 @@ reasoned its way into. Two things counter that:
   reasoning behind the change. It's told the author probably over-built and under-tested, and has to
   confirm or refute that with evidence. `/build-review` goes further: the tests are agreed before the
   code exists, and a new critic reviews every round, optionally joined by Codex from another model family.
+  `/build-plan` runs every task of a plan through that loop, and `/ship` puts a release through
+  several such reviewers at once, each with a specialist lens. None of them can edit the code they review.
 
 ## 4. The agent can't lower the bar
 

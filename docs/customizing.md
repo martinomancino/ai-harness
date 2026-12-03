@@ -24,7 +24,9 @@ packs/<name>/.claude/rules/<name>.md              path-scoped rule (paths: front
 packs/<name>/.claude/ai-harness/scripts/...       optional script the gate or a skill calls
 ```
 
-Plus, optionally, lines in `vendor.tsv` with destination `packs/<name>` for third-party skills.
+Plus, optionally, lines in `vendor.tsv` with destination `packs/<name>` for third-party skills, or for
+reviewer personas (a path ending in `.md`): those go to `ai-harness/personas/`, where `/ship` uses them
+as lenses. A new skill must pass the [overlap check](skills.md#keeping-skills-from-competing).
 Keep the rule to hard limits, a handful of lines: the skills carry the detail. Path-scoped rules only
 load when Claude touches matching files, so they cost nothing elsewhere.
 
